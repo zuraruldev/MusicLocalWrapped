@@ -16,12 +16,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +54,10 @@ import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
 import com.zuraruldev.mikusongstracker.ui.home.HomeScreen
 import com.zuraruldev.mikusongstracker.ui.home.HomeViewModel
+import com.zuraruldev.mikusongstracker.ui.stats.AppBreakdownScreen
+import com.zuraruldev.mikusongstracker.ui.stats.RankedListScreen
+import com.zuraruldev.mikusongstracker.ui.stats.RankedListViewModel
+import com.zuraruldev.mikusongstracker.ui.stats.RankingMode
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
 
 /**
@@ -263,16 +264,19 @@ fun MikuAppRoot(
             ) { entry ->
                 val year = entry.arguments?.getInt("year") ?: homeUiState.selectedYear
                 val period = parseTimePeriod(entry.arguments?.getString("period"))
-                val app = entry.arguments?.getString("app")
-                val scopeDetail = buildString {
-                    append("$year • ${period.name}")
-                    if (!app.isNullOrBlank()) append(" • $app")
-                }
-                PlaceholderDrillDownScreen(
-                    icon = Icons.Rounded.MusicNote,
-                    title = "Top Songs",
-                    subtitle = scopeDetail,
-                    description = "Ranked Top 100 songs with cover art thumbnails and hide/delete controls will render here.",
+                val app = decodeAppQueryParam(entry.arguments?.getString("app"))
+                val rankedViewModel: RankedListViewModel = viewModel(
+                    factory = RankedListViewModel.factory(
+                        container = appContainer,
+                        year = year,
+                        period = period,
+                        mode = RankingMode.SONGS,
+                        appPackage = app,
+                    ),
+                )
+                RankedListScreen(
+                    viewModel = rankedViewModel,
+                    allowArtistsAlbumsSwitch = false,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -291,16 +295,19 @@ fun MikuAppRoot(
             ) { entry ->
                 val year = entry.arguments?.getInt("year") ?: homeUiState.selectedYear
                 val period = parseTimePeriod(entry.arguments?.getString("period"))
-                val app = entry.arguments?.getString("app")
-                val scopeDetail = buildString {
-                    append("$year • ${period.name}")
-                    if (!app.isNullOrBlank()) append(" • $app")
-                }
-                PlaceholderDrillDownScreen(
-                    icon = Icons.Rounded.Album,
-                    title = "Top Artists & Albums",
-                    subtitle = scopeDetail,
-                    description = "Ranked Top 100 artists and albums with cover art thumbnails will render here.",
+                val app = decodeAppQueryParam(entry.arguments?.getString("app"))
+                val rankedViewModel: RankedListViewModel = viewModel(
+                    factory = RankedListViewModel.factory(
+                        container = appContainer,
+                        year = year,
+                        period = period,
+                        mode = RankingMode.ARTISTS,
+                        appPackage = app,
+                    ),
+                )
+                RankedListScreen(
+                    viewModel = rankedViewModel,
+                    allowArtistsAlbumsSwitch = true,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -314,12 +321,20 @@ fun MikuAppRoot(
             ) { entry ->
                 val year = entry.arguments?.getInt("year") ?: homeUiState.selectedYear
                 val period = parseTimePeriod(entry.arguments?.getString("period"))
-                PlaceholderDrillDownScreen(
-                    icon = Icons.Rounded.Apps,
-                    title = "By Music App",
-                    subtitle = "$year • ${period.name}",
-                    description = "Per-player listening shares and app-filtered drill-downs will render here.",
+                val breakdownViewModel: RankedListViewModel = viewModel(
+                    factory = RankedListViewModel.factory(
+                        container = appContainer,
+                        year = year,
+                        period = period,
+                        mode = RankingMode.SONGS,
+                    ),
+                )
+                AppBreakdownScreen(
+                    viewModel = breakdownViewModel,
                     onBack = { navController.popBackStack() },
+                    onOpenAppSongs = { targetYear, targetPeriod, appPackage ->
+                        navController.navigate(Routes.topSongs(targetYear, targetPeriod, appPackage))
+                    },
                 )
             }
 
@@ -354,6 +369,11 @@ private fun navigateToTopLevelTab(navController: NavHostController, route: Strin
 
 private fun parseTimePeriod(raw: String?): TimePeriod =
     raw?.let { token -> runCatching { TimePeriod.valueOf(token) }.getOrNull() } ?: TimePeriod.YEAR
+
+private fun decodeAppQueryParam(raw: String?): String? =
+    raw?.let { encoded ->
+        runCatching { Uri.decode(encoded) }.getOrDefault(encoded)
+    }?.takeIf { it.isNotBlank() }
 
 @Composable
 private fun PlaceholderTabScreen(
