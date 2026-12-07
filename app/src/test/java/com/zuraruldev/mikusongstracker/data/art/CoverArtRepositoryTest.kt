@@ -15,6 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.zuraruldev.mikusongstracker.data.db.MikuDatabase
 import com.zuraruldev.mikusongstracker.data.db.StatsDao
 import com.zuraruldev.mikusongstracker.domain.TrackNormalizer
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -355,6 +357,83 @@ class CoverArtRepositoryTest {
         assertEquals(firstPath, refreshedPath)
         assertTrue(File(requireNotNull(refreshedPath)).exists())
         assertEquals(listOf("https://example.com/refetch.jpg"), remoteFetcher.calls)
+    }
+
+    @Test
+    fun recycledTier1BitmapReturnsNullWithoutThrowing() = runTest {
+        val repository = CoverArtRepository(
+            context = context,
+            statsDao = statsDao,
+            remoteFetcher = RecordingRemoteArtFetcher { null },
+        )
+        val trackKey = TrackNormalizer.trackKey("Recycled Track", "Test Artist")
+        val recycled = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+            recycle()
+        }
+
+        val result = repository.cacheArtIfNeeded(
+            CoverArtRequest(
+                trackKey = trackKey,
+                albumKey = null,
+                inlineBitmap = recycled,
+                notificationLargeIcon = null,
+                artUri = null,
+                title = "Recycled Track",
+                artist = "Test Artist",
+            ),
+        )
+
+        assertNull(result)
+        assertNull(statsDao.getArtCache(trackKey))
+    }
+
+    @Test
+    fun concurrentCallsOnFreshArtDirectoryBothSucceed() = runTest {
+        val repository = CoverArtRepository(
+            context = context,
+            statsDao = statsDao,
+            remoteFetcher = RecordingRemoteArtFetcher { null },
+        )
+        assertFalse(repository.artDirectory().exists())
+
+        val trackKeyA = TrackNormalizer.trackKey("Concurrent A", "Artist A")
+        val trackKeyB = TrackNormalizer.trackKey("Concurrent B", "Artist B")
+        val bitmapA = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val bitmapB = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+
+        val results = listOf(
+            async {
+                repository.cacheArtIfNeeded(
+                    CoverArtRequest(
+                        trackKey = trackKeyA,
+                        albumKey = null,
+                        inlineBitmap = bitmapA,
+                        notificationLargeIcon = null,
+                        artUri = null,
+                        title = "Concurrent A",
+                        artist = "Artist A",
+                    ),
+                )
+            },
+            async {
+                repository.cacheArtIfNeeded(
+                    CoverArtRequest(
+                        trackKey = trackKeyB,
+                        albumKey = null,
+                        inlineBitmap = bitmapB,
+                        notificationLargeIcon = null,
+                        artUri = null,
+                        title = "Concurrent B",
+                        artist = "Artist B",
+                    ),
+                )
+            },
+        ).awaitAll()
+
+        assertNotNull(results[0])
+        assertNotNull(results[1])
+        assertTrue(File(requireNotNull(results[0])).exists())
+        assertTrue(File(requireNotNull(results[1])).exists())
     }
 
     private class RecordingRemoteArtFetcher(

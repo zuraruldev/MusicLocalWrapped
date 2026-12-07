@@ -331,14 +331,16 @@ class CoverArtRepository(
 
     private fun writeDownscaledWebpAtomically(source: Bitmap, targetFile: File): String? {
         val dir = artDirectory()
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
             return null
         }
 
-        val softwareSource = ensureSoftwareBitmap(source) ?: return null
-        val scaled = downscaleIfNeeded(softwareSource, MAX_ART_EDGE_PX)
         val tempFile = File(dir, "${targetFile.name}.${System.nanoTime()}.tmp")
+        var softwareSource: Bitmap? = null
+        var scaled: Bitmap? = null
         return try {
+            softwareSource = ensureSoftwareBitmap(source) ?: return null
+            scaled = downscaleIfNeeded(softwareSource, MAX_ART_EDGE_PX)
             val compressed = FileOutputStream(tempFile).use { output ->
                 scaled.compress(webpCompressFormat(), WEBP_QUALITY, output)
             }
@@ -353,11 +355,17 @@ class CoverArtRepository(
             null
         } catch (_: SecurityException) {
             null
+        } catch (_: IllegalStateException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
         } finally {
-            if (scaled !== softwareSource && !scaled.isRecycled) {
+            if (scaled != null && scaled !== softwareSource && !scaled.isRecycled) {
                 scaled.recycle()
             }
-            if (softwareSource !== source && !softwareSource.isRecycled) {
+            if (softwareSource != null && softwareSource !== source && !softwareSource.isRecycled) {
                 softwareSource.recycle()
             }
             if (tempFile.exists()) {
