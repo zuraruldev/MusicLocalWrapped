@@ -358,9 +358,9 @@ private fun EmptyAppBreakdownCard() {
     }
 }
 
-private fun appSegmentColor(index: Int): Color = APP_PALETTE[index % APP_PALETTE.size]
+internal fun appSegmentColor(index: Int): Color = APP_PALETTE[index % APP_PALETTE.size]
 
-private fun formatSharePercent(playCount: Int, totalPlays: Int): String {
+internal fun formatSharePercent(playCount: Int, totalPlays: Int): String {
     if (totalPlays <= 0 || playCount <= 0) return "0%"
     val percent = (playCount * 100.0) / totalPlays.toDouble()
     return if (percent < 1.0) "< 1%" else "${percent.roundToInt()}%"

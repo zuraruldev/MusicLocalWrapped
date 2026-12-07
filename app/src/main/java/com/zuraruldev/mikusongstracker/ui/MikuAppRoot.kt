@@ -1,28 +1,29 @@
 package com.zuraruldev.mikusongstracker.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -32,6 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,6 +63,11 @@ import com.zuraruldev.mikusongstracker.ui.stats.RankedListScreen
 import com.zuraruldev.mikusongstracker.ui.stats.RankedListViewModel
 import com.zuraruldev.mikusongstracker.ui.stats.RankingMode
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
+import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedLockedPlayerCard
+import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedPosterScreen
+import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedStoryScreen
+import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedTabScreen
+import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedViewModel
 
 /**
  * Navigation routes and parameterized route builders for the MikuSongsTracker navigation graph.
@@ -72,7 +81,7 @@ object Routes {
     const val TOP_SONGS = "top_songs/{year}/{period}?app={app}"
     const val TOP_ARTISTS_ALBUMS = "top_artists_albums/{year}/{period}?app={app}"
     const val BY_APP = "by_app/{year}/{period}"
-    const val WRAPPED_PLAYER = "wrapped_player/{year}"
+    const val WRAPPED_PLAYER = "wrapped_player/{year}?poster={poster}"
 
     val TOP_LEVEL_ROUTES: Set<String> = setOf(HOME, WRAPPED, YEARS, SETTINGS)
 
@@ -92,7 +101,12 @@ object Routes {
 
     fun byApp(year: Int, period: TimePeriod): String = "by_app/$year/${period.name}"
 
-    fun wrappedPlayer(year: Int): String = "wrapped_player/$year"
+    fun wrappedPlayer(year: Int, startOnPoster: Boolean = false): String =
+        if (startOnPoster) {
+            "wrapped_player/$year?poster=true"
+        } else {
+            "wrapped_player/$year"
+        }
 }
 
 private data class BottomNavTab(
@@ -219,16 +233,14 @@ fun MikuAppRoot(
             }
 
             composable(Routes.WRAPPED) {
-                val daysText = if (homeUiState.isWrappedUnlocked) {
-                    "${homeUiState.selectedYear} Wrapped is unlocked!"
-                } else {
-                    "Unlocks December 15 • ${homeUiState.daysUntilWrapped} days left"
-                }
-                PlaceholderTabScreen(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "Wrapped",
-                    subtitle = daysText,
-                    description = "Your Miku-themed Wrapped story slides and shareable poster archive will appear here.",
+                val wrappedTabViewModel: WrappedViewModel = viewModel(
+                    factory = WrappedViewModel.factory(container = appContainer),
+                )
+                WrappedTabScreen(
+                    viewModel = wrappedTabViewModel,
+                    onOpenWrapped = { targetYear, startOnPoster ->
+                        navController.navigate(Routes.wrappedPlayer(targetYear, startOnPoster))
+                    },
                 )
             }
 
@@ -342,16 +354,64 @@ fun MikuAppRoot(
                 route = Routes.WRAPPED_PLAYER,
                 arguments = listOf(
                     navArgument("year") { type = NavType.IntType },
+                    navArgument("poster") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
                 ),
             ) { entry ->
                 val year = entry.arguments?.getInt("year") ?: homeUiState.selectedYear
-                PlaceholderDrillDownScreen(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "$year Wrapped",
-                    subtitle = "Story recap",
-                    description = "Interactive 7-slide Wrapped story player and poster exporter for $year will render here.",
-                    onBack = { navController.popBackStack() },
+                val startOnPoster = entry.arguments?.getBoolean("poster") ?: false
+                val playerViewModel: WrappedViewModel = viewModel(
+                    factory = WrappedViewModel.factory(
+                        container = appContainer,
+                        year = year,
+                    ),
                 )
+                val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+
+                if (!playerUiState.hasResolvedLockState) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MikuColors.Background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = MikuColors.Primary)
+                    }
+                } else if (!playerUiState.isActiveYearUnlocked) {
+                    WrappedLockedPlayerCard(
+                        year = year,
+                        daysUntilUnlock = playerUiState.daysUntilActiveUnlock,
+                        onBack = { navController.popBackStack() },
+                    )
+                } else {
+                    var showPoster by rememberSaveable(year, startOnPoster) {
+                        mutableStateOf(startOnPoster)
+                    }
+                    AnimatedContent(
+                        targetState = showPoster,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "wrapped_story_to_poster",
+                    ) { onPoster ->
+                        if (onPoster) {
+                            WrappedPosterScreen(
+                                uiState = playerUiState,
+                                events = playerViewModel.events,
+                                onBack = { navController.popBackStack() },
+                                onReplayStory = { showPoster = false },
+                                onSavePoster = playerViewModel::savePoster,
+                                onSharePoster = playerViewModel::sharePoster,
+                            )
+                        } else {
+                            WrappedStoryScreen(
+                                uiState = playerUiState,
+                                onClose = { navController.popBackStack() },
+                                onOpenPoster = { showPoster = true },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -426,75 +486,6 @@ private fun PlaceholderTabScreen(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MikuColors.OnSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaceholderDrillDownScreen(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    description: String,
-    onBack: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MikuColors.Background)
-            .padding(16.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MikuColors.OnSurface,
-                )
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MikuColors.OnSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MikuColors.Primary,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        MikuCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                ScallopedBadge(
-                    containerColor = MikuColors.PrimaryContainer,
-                    contentColor = MikuColors.OnPrimaryContainer,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MikuColors.OnSurfaceVariant,
-                    modifier = Modifier.weight(1f),
                 )
             }
         }
