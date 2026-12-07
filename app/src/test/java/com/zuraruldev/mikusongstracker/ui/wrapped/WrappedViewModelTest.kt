@@ -15,14 +15,19 @@ import com.zuraruldev.mikusongstracker.data.prefs.AppPreferences
 import com.zuraruldev.mikusongstracker.data.prefs.UserPrefs
 import com.zuraruldev.mikusongstracker.data.wrapped.WrappedRepository
 import com.zuraruldev.mikusongstracker.domain.TrackNormalizer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -211,9 +216,94 @@ class WrappedViewModelTest {
         assertFalse(viewModel.uiState.value.isExportingPoster)
     }
 
+    @Test
+    fun backgroundPlayRefreshUpdatesWrappedDataWithoutFlashingLoading() = runBlocking {
+        dao.insertPlay(
+            playEvent(
+                year = 2025,
+                month = 3,
+                dayOfMonth = 9,
+                title = "Mesmerizer",
+                artist = "32ki",
+                album = "Mesmerizer Single",
+                listenedDurationMs = 180_000L,
+            ),
+        )
+
+        val ioScheduler = TestCoroutineScheduler()
+        val pauseableIoDispatcher = StandardTestDispatcher(ioScheduler)
+        val viewModel = createViewModel(
+            initialYear = 2025,
+            todayProvider = { LocalDate.of(2026, 12, 10) },
+            ioDispatcher = pauseableIoDispatcher,
+        )
+
+        val initial = withTimeout(5_000L) {
+            while (
+                viewModel.uiState.value.isLoadingWrapped ||
+                viewModel.uiState.value.activeWrappedData?.totalSongs != 1
+            ) {
+                ioScheduler.advanceUntilIdle()
+                yield()
+            }
+            viewModel.uiState.value
+        }
+        assertEquals("Mesmerizer", initial.activeWrappedData?.topSong?.title)
+
+        val observedAfterInitialLoad = mutableListOf<WrappedUiState>()
+        val recorderJob = launch(testDispatcher) {
+            viewModel.uiState.collect { state ->
+                observedAfterInitialLoad += state
+            }
+        }
+        try {
+            // Simulate a background play arriving while Story/Poster for 2025 is already open.
+            dao.insertPlay(
+                playEvent(
+                    year = 2025,
+                    month = 3,
+                    dayOfMonth = 10,
+                    title = "Machine Love",
+                    artist = "Jamie Paige",
+                    album = "Constant Companions",
+                    listenedDurationMs = 200_000L,
+                ),
+            )
+            // Let Room emit the updated year row while the reload on pauseableIoDispatcher is still pending.
+            withTimeout(5_000L) {
+                while (viewModel.uiState.value.pastYears.firstOrNull { it.year == 2025 }?.totalSongs != 2) {
+                    yield()
+                }
+            }
+
+            assertFalse(
+                "isLoadingWrapped must stay false while background reload is in flight",
+                viewModel.uiState.value.isLoadingWrapped,
+            )
+            assertNotNull(viewModel.uiState.value.activeWrappedData)
+            assertEquals(1, viewModel.uiState.value.activeWrappedData?.totalSongs)
+
+            val refreshed = withTimeout(5_000L) {
+                while (viewModel.uiState.value.activeWrappedData?.totalSongs != 2) {
+                    ioScheduler.advanceUntilIdle()
+                    yield()
+                }
+                viewModel.uiState.value
+            }
+            assertFalse(refreshed.isLoadingWrapped)
+            assertTrue(
+                "Expected no isLoadingWrapped == true emission during silent background refresh",
+                observedAfterInitialLoad.none { it.isLoadingWrapped },
+            )
+        } finally {
+            recorderJob.cancel()
+        }
+    }
+
     private fun createViewModel(
         initialYear: Int? = null,
         todayProvider: () -> LocalDate,
+        ioDispatcher: CoroutineDispatcher = testDispatcher,
     ): WrappedViewModel {
         val store = ViewModelStore()
         viewModelStores += store
@@ -225,7 +315,7 @@ class WrappedViewModelTest {
                 appPreferences = appPreferences,
                 initialYear = initialYear,
                 todayProvider = todayProvider,
-                ioDispatcher = testDispatcher,
+                ioDispatcher = ioDispatcher,
                 renderDispatcher = testDispatcher,
             ) as T
         }

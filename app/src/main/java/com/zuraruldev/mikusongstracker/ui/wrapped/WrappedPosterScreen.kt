@@ -175,7 +175,7 @@ fun WrappedPosterScreen(
             }
         },
         bottomBar = {
-            if (data != null && !uiState.isLoadingWrapped) {
+            if (data != null) {
                 PosterActionBar(
                     isExporting = uiState.isExportingPoster,
                     onSavePoster = { onSavePoster(context) },
@@ -185,7 +185,7 @@ fun WrappedPosterScreen(
         },
     ) { innerPadding ->
         when {
-            uiState.isLoadingWrapped || data == null -> {
+            data == null && uiState.isLoadingWrapped -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -193,6 +193,34 @@ fun WrappedPosterScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(color = MikuColors.Primary)
+                }
+            }
+
+            data == null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MikuCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Unable to load ${uiState.activeYear} Wrapped poster",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MikuColors.OnSurface,
+                            )
+                            Text(
+                                text = "Please go back and try opening this year again.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MikuColors.OnSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 

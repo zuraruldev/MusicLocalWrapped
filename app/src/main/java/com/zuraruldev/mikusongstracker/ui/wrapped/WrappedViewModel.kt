@@ -112,13 +112,20 @@ class WrappedViewModel(
                         isLoading = false,
                     )
                 } else {
+                    val existingSameYear = wrappedPayloadFlow.value.data?.takeIf { it.year == targetYear }
                     wrappedPayloadFlow.value = ActiveWrappedPayload(
                         year = targetYear,
-                        data = wrappedPayloadFlow.value.data?.takeIf { it.year == targetYear },
-                        isLoading = true,
+                        data = existingSameYear,
+                        isLoading = existingSameYear == null,
                     )
-                    val loaded = withContext(ioDispatcher) {
-                        wrappedRepository.loadWrapped(targetYear)
+                    val loaded = try {
+                        withContext(ioDispatcher) {
+                            wrappedRepository.loadWrapped(targetYear)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        existingSameYear
                     }
                     wrappedPayloadFlow.value = ActiveWrappedPayload(
                         year = targetYear,

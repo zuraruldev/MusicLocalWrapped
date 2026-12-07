@@ -115,18 +115,45 @@ fun WrappedStoryScreen(
                 year = uiState.activeYear,
                 currentSlide = activeSlideIndex,
                 totalSlides = STORY_SLIDE_COUNT,
-                showSkipToPoster = data != null && !uiState.isLoadingWrapped,
+                showSkipToPoster = data != null,
                 onSkipToPoster = onOpenPoster,
                 onClose = onClose,
             )
 
             when {
-                uiState.isLoadingWrapped || data == null -> {
+                data == null && uiState.isLoadingWrapped -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(color = MikuColors.Primary)
+                    }
+                }
+
+                data == null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MikuCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Unable to load ${uiState.activeYear} Wrapped",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MikuColors.OnSurface,
+                                )
+                                Text(
+                                    text = "Please go back and try opening this year again.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MikuColors.OnSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
 
