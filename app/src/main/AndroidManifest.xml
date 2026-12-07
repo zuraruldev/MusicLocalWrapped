@@ -38,7 +38,31 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- MikuSongsApp, MainActivity, MediaTrackingService, and BootReceiver are declared as their tasks land. -->
+        <service
+            android:name=".tracking.MediaTrackingService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Optional user-enabled persistent notification to keep local music stats tracking alive on aggressive OEM battery savers" />
+        </service>
+
+        <receiver
+            android:name=".tracking.BootReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- MikuSongsApp and MainActivity are declared in Task 8. -->
     </application>
 
 </manifest>
