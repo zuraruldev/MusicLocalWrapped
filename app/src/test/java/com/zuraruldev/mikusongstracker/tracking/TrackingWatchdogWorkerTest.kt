@@ -154,6 +154,31 @@ class TrackingWatchdogWorkerTest {
     }
 
     @Test
+    fun cancelsActiveDisconnectWarningOnReconnectOrWhenDisabled() = runBlocking {
+        grantNotificationListenerAccess()
+        TrackingStatusRegistry.setServiceBound(false)
+        appPreferences.setTrackingPaused(false)
+        appPreferences.setDisconnectWarningEnabled(true)
+
+        // Post an active disconnect warning first.
+        buildWorker(onRebind = { true }).doWork()
+        assertEquals(1, Shadows.shadowOf(notificationManager).allNotifications.size)
+
+        // Turning disconnectWarningEnabled off cancels the existing warning notification.
+        appPreferences.setDisconnectWarningEnabled(false)
+        buildWorker(onRebind = { true }).doWork()
+        assertTrue(Shadows.shadowOf(notificationManager).allNotifications.isEmpty())
+
+        // Re-post warning, then verify cancelDisconnectWarning clears it directly (e.g. on service reconnect).
+        appPreferences.setDisconnectWarningEnabled(true)
+        buildWorker(onRebind = { true }).doWork()
+        assertEquals(1, Shadows.shadowOf(notificationManager).allNotifications.size)
+
+        TrackingWatchdogWorker.cancelDisconnectWarning(context)
+        assertTrue(Shadows.shadowOf(notificationManager).allNotifications.isEmpty())
+    }
+
+    @Test
     fun schedulerEnqueuesPeriodicWorkWithKeepPolicy() {
         val hooks = WatchdogHooks(requestRebind = { true }, rebindGraceMs = 0L)
         val config = Configuration.Builder()

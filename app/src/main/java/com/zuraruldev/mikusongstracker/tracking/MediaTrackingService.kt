@@ -159,7 +159,13 @@ class MediaTrackingService : NotificationListenerService() {
         persistScope.launch {
             for (work in persistChannel) {
                 withContext(NonCancellable) {
-                    processPersistWork(work)
+                    try {
+                        processPersistWork(work)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Keep the single-writer persistence loop alive across transient DB errors.
+                    }
                 }
             }
         }
@@ -168,6 +174,7 @@ class MediaTrackingService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         TrackingStatusRegistry.setServiceBound(true)
+        TrackingWatchdogWorker.cancelDisconnectWarning(applicationContext)
         connectedJob?.cancel()
         connectedJob = serviceScope.launch {
             hydrateInitialState()

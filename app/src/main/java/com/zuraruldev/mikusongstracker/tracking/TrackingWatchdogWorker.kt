@@ -88,6 +88,8 @@ class TrackingWatchdogWorker internal constructor(
 
         if (prefs.disconnectWarningEnabled) {
             postDisconnectWarningIfPermitted()
+        } else {
+            cancelDisconnectWarning()
         }
         return Result.success()
     }
@@ -168,9 +170,7 @@ class TrackingWatchdogWorker internal constructor(
     }
 
     private fun cancelDisconnectWarning() {
-        runCatching {
-            NotificationManagerCompat.from(applicationContext).cancel(DISCONNECT_NOTIFICATION_ID)
-        }
+        cancelDisconnectWarning(applicationContext)
     }
 
     companion object {
@@ -178,6 +178,13 @@ class TrackingWatchdogWorker internal constructor(
         private const val DISCONNECT_NOTIFICATION_ID = 1002
         private const val REQUEST_CODE_OPEN_APP = 2001
         private const val REQUEST_CODE_OPEN_SETTINGS = 2002
+
+        fun cancelDisconnectWarning(context: Context) {
+            runCatching {
+                val appContext = context.applicationContext ?: context
+                NotificationManagerCompat.from(appContext).cancel(DISCONNECT_NOTIFICATION_ID)
+            }
+        }
     }
 }
 
