@@ -73,6 +73,8 @@ object Routes {
     const val BY_APP = "by_app/{year}/{period}"
     const val WRAPPED_PLAYER = "wrapped_player/{year}"
 
+    val TOP_LEVEL_ROUTES: Set<String> = setOf(HOME, WRAPPED, YEARS, SETTINGS)
+
     fun topSongs(year: Int, period: TimePeriod, appPackage: String? = null): String =
         if (appPackage.isNullOrBlank()) {
             "top_songs/$year/${period.name}"
@@ -105,12 +107,7 @@ private val BOTTOM_NAV_TABS = listOf(
     BottomNavTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings),
 )
 
-private val TOP_LEVEL_ROUTES = setOf(
-    Routes.HOME,
-    Routes.WRAPPED,
-    Routes.YEARS,
-    Routes.SETTINGS,
-)
+private val TOP_LEVEL_ROUTES = Routes.TOP_LEVEL_ROUTES
 
 /**
  * Root Compose navigation shell hosting the 4-tab bottom navigation bar and root-scoped [HomeViewModel].
@@ -134,11 +131,7 @@ fun MikuAppRoot(
     LaunchedEffect(pendingTabRoute) {
         val target = pendingTabRoute ?: return@LaunchedEffect
         if (target in TOP_LEVEL_ROUTES) {
-            navigateToTopLevelTab(navController, target)
-        } else {
-            navController.navigate(target) {
-                launchSingleTop = true
-            }
+            runCatching { navigateToTopLevelTab(navController, target) }
         }
         onPendingTabConsumed()
     }

@@ -21,7 +21,8 @@ import com.zuraruldev.mikusongstracker.ui.theme.MikuSongsTheme
  */
 class MainActivity : ComponentActivity() {
 
-    private var pendingTabRoute by mutableStateOf<String?>(null)
+    internal var pendingTabRoute by mutableStateOf<String?>(null)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -30,7 +31,12 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        pendingTabRoute = resolveTargetRoute(intent)
+        if (savedInstanceState == null) {
+            pendingTabRoute = resolveTargetRoute(
+                intent = intent,
+                hasNotificationAccess = OemSetupHelper.hasNotificationAccess(this),
+            )
+        }
         val appContainer = (application as MikuSongsApp).container
 
         setContent {
@@ -47,23 +53,36 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingTabRoute = resolveTargetRoute(intent)
-    }
-
-    private fun resolveTargetRoute(intent: Intent?): String? {
-        if (intent == null) return null
-        val explicitRoute = intent.getStringExtra(EXTRA_TARGET_ROUTE)?.takeIf { it.isNotBlank() }
-        if (explicitRoute != null) return explicitRoute
-
-        return if (intent.action == ACTION_OPEN_TRACKING_SETUP) {
-            if (OemSetupHelper.hasNotificationAccess(this)) Routes.SETTINGS else Routes.HOME
-        } else {
-            null
-        }
+        pendingTabRoute = resolveTargetRoute(
+            intent = intent,
+            hasNotificationAccess = OemSetupHelper.hasNotificationAccess(this),
+        )
     }
 
     companion object {
         const val ACTION_OPEN_TRACKING_SETUP = "com.zuraruldev.mikusongstracker.action.OPEN_TRACKING_SETUP"
         const val EXTRA_TARGET_ROUTE = "extra_target_route"
+
+        /**
+         * Resolves a validated top-level destination from an incoming [Intent], returning `null`
+         * for absent or unknown routes so external intents cannot crash Compose navigation.
+         */
+        internal fun resolveTargetRoute(
+            intent: Intent?,
+            hasNotificationAccess: Boolean,
+        ): String? {
+            if (intent == null) return null
+            val rawExtra = runCatching { intent.getStringExtra(EXTRA_TARGET_ROUTE) }.getOrNull()
+            if (rawExtra != null) {
+                val candidate = rawExtra.trim()
+                return candidate.takeIf { it in Routes.TOP_LEVEL_ROUTES }
+            }
+
+            return if (intent.action == ACTION_OPEN_TRACKING_SETUP) {
+                if (hasNotificationAccess) Routes.SETTINGS else Routes.HOME
+            } else {
+                null
+            }
+        }
     }
 }

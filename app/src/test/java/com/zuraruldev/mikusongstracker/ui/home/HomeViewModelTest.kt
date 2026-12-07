@@ -1,11 +1,15 @@
 package com.zuraruldev.mikusongstracker.ui.home
 
 import android.app.Application
+import android.content.Intent
+import android.os.Bundle
+import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.zuraruldev.mikusongstracker.MainActivity
 import com.zuraruldev.mikusongstracker.MikuSongsApp
 import com.zuraruldev.mikusongstracker.data.db.MikuDatabase
 import com.zuraruldev.mikusongstracker.data.db.PlayEventEntity
@@ -15,6 +19,7 @@ import com.zuraruldev.mikusongstracker.data.prefs.UserPrefs
 import com.zuraruldev.mikusongstracker.domain.TrackNormalizer
 import com.zuraruldev.mikusongstracker.tracking.NowPlayingPreview
 import com.zuraruldev.mikusongstracker.tracking.TrackingHealth
+import com.zuraruldev.mikusongstracker.ui.Routes
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,12 +34,15 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -289,6 +297,57 @@ class HomeViewModelTest {
         assertSame(app.container.coverArtRepository, app.container.coverArtRepository)
         assertSame(app.container.backupManager, app.container.backupManager)
         assertSame(app.container.wrappedRepository, app.container.wrappedRepository)
+    }
+
+    @Test
+    fun resolveTargetRouteAcceptsValidRoutesAndRejectsUnknownStrings() {
+        for (route in listOf(Routes.HOME, Routes.WRAPPED, Routes.YEARS, Routes.SETTINGS)) {
+            val intent = Intent().putExtra(MainActivity.EXTRA_TARGET_ROUTE, route)
+            assertEquals(route, MainActivity.resolveTargetRoute(intent, hasNotificationAccess = false))
+        }
+
+        // Reject unknown, blank, or parameterized drill-down routes from external intents.
+        for (invalid in listOf("", "   ", "evil_route", "top_songs/2026/YEAR", "wrapped_player/2026")) {
+            val intent = Intent().putExtra(MainActivity.EXTRA_TARGET_ROUTE, invalid)
+            assertNull(MainActivity.resolveTargetRoute(intent, hasNotificationAccess = true))
+        }
+
+        // ACTION_OPEN_TRACKING_SETUP routes to Settings when access exists, Home otherwise.
+        val setupIntent = Intent(MainActivity.ACTION_OPEN_TRACKING_SETUP)
+        assertEquals(Routes.HOME, MainActivity.resolveTargetRoute(setupIntent, hasNotificationAccess = false))
+        assertEquals(Routes.SETTINGS, MainActivity.resolveTargetRoute(setupIntent, hasNotificationAccess = true))
+        assertNull(MainActivity.resolveTargetRoute(Intent(Intent.ACTION_MAIN), hasNotificationAccess = true))
+        assertNull(MainActivity.resolveTargetRoute(null, hasNotificationAccess = true))
+    }
+
+    @Test
+    fun mainActivitySkipsIntentReplayOnRestoreAndIgnoresMalformedRouteExtra() {
+        // Malformed external route extra launches cleanly without crashing.
+        val malformedIntent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_TARGET_ROUTE, "malformed://does_not_exist")
+        val malformedController = Robolectric.buildActivity(MainActivity::class.java, malformedIntent)
+            .setup()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(malformedController.get().pendingTabRoute)
+        malformedController.pause().stop().destroy()
+
+        // Valid route extra resolves on initial create (savedInstanceState == null)
+        // and does NOT replay on configuration change restore (savedInstanceState != null).
+        val validIntent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_TARGET_ROUTE, Routes.SETTINGS)
+        val controller = Robolectric.buildActivity(MainActivity::class.java, validIntent).create()
+        assertEquals(Routes.SETTINGS, controller.get().pendingTabRoute)
+        controller.start().postCreate(null).resume().visible()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(controller.get().pendingTabRoute)
+
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState).pause().stop().destroy()
+
+        val restoredController = Robolectric.buildActivity(MainActivity::class.java, validIntent)
+            .create(savedState)
+        assertNull(restoredController.get().pendingTabRoute)
+        restoredController.start().postCreate(savedState).resume().visible().pause().stop().destroy()
     }
 
     private fun createViewModel(
