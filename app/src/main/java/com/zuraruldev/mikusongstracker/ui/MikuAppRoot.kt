@@ -6,16 +6,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -24,7 +21,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -40,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,11 +48,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zuraruldev.mikusongstracker.di.AppContainer
-import com.zuraruldev.mikusongstracker.ui.components.MikuCard
-import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
 import com.zuraruldev.mikusongstracker.ui.home.HomeScreen
 import com.zuraruldev.mikusongstracker.ui.home.HomeViewModel
+import com.zuraruldev.mikusongstracker.ui.settings.SettingsScreen
+import com.zuraruldev.mikusongstracker.ui.settings.SettingsViewModel
 import com.zuraruldev.mikusongstracker.ui.stats.AppBreakdownScreen
 import com.zuraruldev.mikusongstracker.ui.stats.RankedListScreen
 import com.zuraruldev.mikusongstracker.ui.stats.RankedListViewModel
@@ -68,6 +63,8 @@ import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedPosterScreen
 import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedStoryScreen
 import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedTabScreen
 import com.zuraruldev.mikusongstracker.ui.wrapped.WrappedViewModel
+import com.zuraruldev.mikusongstracker.ui.years.YearsScreen
+import com.zuraruldev.mikusongstracker.ui.years.YearsViewModel
 
 /**
  * Navigation routes and parameterized route builders for the MikuSongsTracker navigation graph.
@@ -245,21 +242,29 @@ fun MikuAppRoot(
             }
 
             composable(Routes.YEARS) {
-                PlaceholderTabScreen(
-                    icon = Icons.Rounded.CalendarMonth,
-                    title = "Years",
-                    subtitle = "Tracked years: ${homeUiState.availableYears.joinToString(", ")}",
-                    description = "Browse past years, switch the Home timeline year, or launch past Wrapped recaps here.",
+                val yearsViewModel: YearsViewModel = viewModel(
+                    factory = YearsViewModel.factory(container = appContainer),
+                )
+                YearsScreen(
+                    viewModel = yearsViewModel,
+                    onBrowseYear = { year ->
+                        homeViewModel.selectYear(year)
+                        navigateToTopLevelTab(navController, Routes.HOME)
+                    },
+                    onOpenWrapped = { year ->
+                        navController.navigate(Routes.wrappedPlayer(year))
+                    },
                 )
             }
 
             composable(Routes.SETTINGS) {
-                PlaceholderTabScreen(
-                    icon = Icons.Rounded.Settings,
-                    title = "Settings",
-                    subtitle = "Tracking status: ${homeUiState.trackingHealth.name}",
-                    description = "Configure tracking pause, max duration filter, tracked music apps, ignored entries, and zip backups here.",
+                val settingsViewModel: SettingsViewModel = viewModel(
+                    factory = SettingsViewModel.factory(
+                        container = appContainer,
+                        context = context,
+                    ),
                 )
+                SettingsScreen(viewModel = settingsViewModel)
             }
 
             composable(
@@ -434,60 +439,3 @@ private fun decodeAppQueryParam(raw: String?): String? =
     raw?.let { encoded ->
         runCatching { Uri.decode(encoded) }.getOrDefault(encoded)
     }?.takeIf { it.isNotBlank() }
-
-@Composable
-private fun PlaceholderTabScreen(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    description: String,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MikuColors.Background)
-            .padding(16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        MikuCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ScallopedBadge(
-                        containerColor = MikuColors.Primary,
-                        contentColor = MikuColors.OnPrimary,
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MikuColors.OnSurface,
-                        )
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MikuColors.Primary,
-                        )
-                    }
-                }
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MikuColors.OnSurfaceVariant,
-                )
-            }
-        }
-    }
-}

@@ -919,7 +919,7 @@ private fun HubMenuRowCard(
 }
 
 @Composable
-private fun OemGuidanceDialog(
+internal fun OemGuidanceDialog(
     guidance: OemGuidance,
     showNotificationAccessAction: Boolean,
     onDismiss: () -> Unit,
@@ -986,7 +986,7 @@ private fun periodLabel(period: TimePeriod, selectedYear: Int): String = when (p
     TimePeriod.YEAR -> "in $selectedYear"
 }
 
-private fun hasPostNotificationsPermission(context: Context): Boolean {
+internal fun hasPostNotificationsPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
     return ContextCompat.checkSelfPermission(
         context,
@@ -994,24 +994,24 @@ private fun hasPostNotificationsPermission(context: Context): Boolean {
     ) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun audioArtPermissionName(): String =
+internal fun audioArtPermissionName(): String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
-private fun hasAudioArtPermission(context: Context): Boolean =
+internal fun hasAudioArtPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(
         context,
         audioArtPermissionName(),
     ) == PackageManager.PERMISSION_GRANTED
 
-private fun launchSettingsIntent(context: Context, intent: Intent) {
+internal fun launchSettingsIntent(context: Context, intent: Intent): Boolean {
     if (context !is Activity) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    runCatching {
+    return runCatching {
         context.startActivity(intent)
-    }
+    }.isSuccess
 }

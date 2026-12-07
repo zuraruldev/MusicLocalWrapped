@@ -291,6 +291,20 @@ interface StatsDao {
     @Query(
         """
         SELECT
+            sourcePackage,
+            MAX(sourceAppName) AS sourceAppName,
+            COUNT(*) AS playCount,
+            COALESCE(SUM(listenedDurationMs), 0) AS totalDurationMs
+        FROM play_events
+        GROUP BY sourcePackage
+        ORDER BY playCount DESC, totalDurationMs DESC, sourcePackage ASC
+        """,
+    )
+    fun observeAllTimeAppBreakdown(): Flow<List<AppBreakdownRow>>
+
+    @Query(
+        """
+        SELECT
             y.year AS year,
             COUNT(*) AS totalSongs,
             COALESCE(SUM(y.listenedDurationMs), 0) AS totalDurationMs,
