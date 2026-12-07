@@ -18,6 +18,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.zuraruldev.mikusongstracker.MainActivity
 import com.zuraruldev.mikusongstracker.R
 import com.zuraruldev.mikusongstracker.data.prefs.AppPreferences
 import com.zuraruldev.mikusongstracker.data.prefs.UserPrefs
@@ -111,10 +112,10 @@ class TrackingWatchdogWorker internal constructor(
 
         ensureAlertChannel()
 
-        val launchIntent = (applicationContext.packageManager
-            .getLaunchIntentForPackage(applicationContext.packageName)
-            ?: OemSetupHelper.notificationAccessIntent())
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_OPEN_TRACKING_SETUP
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
 
         val contentPendingIntent = PendingIntent.getActivity(
             applicationContext,

@@ -64,7 +64,7 @@ data class TrackedAppItem(
     val totalDurationMs: Long,
 ) {
     val isPinned: Boolean
-        get() = isKnownMusicApp || hasBeenSeen || playCount > 0
+        get() = isKnownMusicApp || hasBeenSeen || playCount > 0 || enabled
 }
 
 /**
@@ -441,7 +441,7 @@ class SettingsViewModel(
                     displayName = displayName,
                     enabled = enabled,
                     isKnownMusicApp = isKnown,
-                    hasBeenSeen = tracked != null,
+                    hasBeenSeen = (tracked?.lastSeenEpochMs ?: 0L) > 0L,
                     isInstalled = installed != null,
                     playCount = breakdown?.playCount ?: 0,
                     totalDurationMs = breakdown?.totalDurationMs ?: 0L,

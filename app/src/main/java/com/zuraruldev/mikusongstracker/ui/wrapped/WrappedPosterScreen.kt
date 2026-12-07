@@ -65,7 +65,43 @@ import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
 import com.zuraruldev.mikusongstracker.ui.stats.appSegmentColor
 import com.zuraruldev.mikusongstracker.ui.stats.formatSharePercent
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+internal suspend fun CoroutineScope.collectWrappedPosterEvents(
+    events: Flow<WrappedUiEvent>,
+    snackbarHostState: SnackbarHostState,
+    launchShareChooser: (WrappedUiEvent.PosterShareReady) -> Boolean,
+) {
+    fun showSnackbarAsync(message: String) {
+        launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    events.collect { event ->
+        when (event) {
+            is WrappedUiEvent.PosterSaved -> {
+                showSnackbarAsync(
+                    "Saved ${event.year} Wrapped poster to Pictures/MikuSongsTracker",
+                )
+            }
+
+            is WrappedUiEvent.PosterShareReady -> {
+                val launched = launchShareChooser(event)
+                if (!launched) {
+                    showSnackbarAsync("No app available to share images")
+                }
+            }
+
+            is WrappedUiEvent.ExportFailed -> {
+                showSnackbarAsync(event.message)
+            }
+        }
+    }
+}
 
 /**
  * Scrollable Miku-themed summary poster using [R.drawable.uwu_banner_theme] and backed by
@@ -85,45 +121,32 @@ fun WrappedPosterScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(events, context) {
-        events.collect { event ->
-            when (event) {
-                is WrappedUiEvent.PosterSaved -> {
-                    snackbarHostState.showSnackbar(
-                        "Saved ${event.year} Wrapped poster to Pictures/MikuSongsTracker",
+        collectWrappedPosterEvents(
+            events = events,
+            snackbarHostState = snackbarHostState,
+            launchShareChooser = { event ->
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, event.uri)
+                    clipData = ClipData.newUri(
+                        context.contentResolver,
+                        "Wrapped Poster ${event.year}",
+                        event.uri,
                     )
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-
-                is WrappedUiEvent.PosterShareReady -> {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "image/png"
-                        putExtra(Intent.EXTRA_STREAM, event.uri)
-                        clipData = ClipData.newUri(
-                            context.contentResolver,
-                            "Wrapped Poster ${event.year}",
-                            event.uri,
-                        )
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    val chooser = Intent.createChooser(
-                        shareIntent,
-                        "Share ${event.year} Wrapped Poster",
-                    ).apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        if (context !is Activity) {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    }
-                    val launched = runCatching { context.startActivity(chooser) }.isSuccess
-                    if (!launched) {
-                        snackbarHostState.showSnackbar("No app available to share images")
+                val chooser = Intent.createChooser(
+                    shareIntent,
+                    "Share ${event.year} Wrapped Poster",
+                ).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                 }
-
-                is WrappedUiEvent.ExportFailed -> {
-                    snackbarHostState.showSnackbar(event.message)
-                }
-            }
-        }
+                runCatching { context.startActivity(chooser) }.isSuccess
+            },
+        )
     }
 
     val data = uiState.activeWrappedData

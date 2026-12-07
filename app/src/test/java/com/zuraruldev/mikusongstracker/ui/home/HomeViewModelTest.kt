@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.zuraruldev.mikusongstracker.MainActivity
 import com.zuraruldev.mikusongstracker.MikuSongsApp
 import com.zuraruldev.mikusongstracker.data.db.MikuDatabase
+import com.zuraruldev.mikusongstracker.data.db.PeriodSummary
 import com.zuraruldev.mikusongstracker.data.db.PlayEventEntity
 import com.zuraruldev.mikusongstracker.data.db.StatsDao
 import com.zuraruldev.mikusongstracker.data.prefs.AppPreferences
@@ -348,6 +349,41 @@ class HomeViewModelTest {
             .create(savedState)
         assertNull(restoredController.get().pendingTabRoute)
         restoredController.start().postCreate(savedState).resume().visible().pause().stop().destroy()
+    }
+
+    @Test
+    fun formatTopSongMenuSubtitleUsesTopSongPlaysWithSingularPluralAndFallback() {
+        val singlePlay = PeriodSummary(
+            totalSongs = 15,
+            totalDurationMs = 1_800_000L,
+            topSongTitle = "Mesmerizer",
+            topSongArtist = "32ki",
+            topSongPlays = 1,
+        )
+        assertEquals(
+            "#1: Mesmerizer • 1 play",
+            formatTopSongMenuSubtitle(singlePlay, TimePeriod.MONTH, 2026),
+        )
+
+        val multiPlay = singlePlay.copy(topSongPlays = 4)
+        assertEquals(
+            "#1: Mesmerizer • 4 plays",
+            formatTopSongMenuSubtitle(multiPlay, TimePeriod.YEAR, 2026),
+        )
+
+        val emptySummary = PeriodSummary()
+        assertEquals(
+            "Most played tracks (today)",
+            formatTopSongMenuSubtitle(emptySummary, TimePeriod.TODAY, 2026),
+        )
+        assertEquals(
+            "Most played tracks (this month)",
+            formatTopSongMenuSubtitle(emptySummary, TimePeriod.MONTH, 2026),
+        )
+        assertEquals(
+            "Most played tracks (in 2026)",
+            formatTopSongMenuSubtitle(emptySummary, TimePeriod.YEAR, 2026),
+        )
     }
 
     private fun createViewModel(

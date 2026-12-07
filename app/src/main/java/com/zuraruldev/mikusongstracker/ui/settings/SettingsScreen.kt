@@ -1093,6 +1093,18 @@ private fun TrackedAppsBottomSheet(
     }
 }
 
+internal fun shouldShowClearHistoryOverflow(app: TrackedAppItem): Boolean = app.playCount > 0
+
+internal fun formatClearAppHistoryMessage(app: TrackedAppItem): String {
+    val countPhrase = if (app.playCount > 0) {
+        val word = if (app.playCount == 1) "play" else "plays"
+        "all ${app.playCount} recorded $word"
+    } else {
+        "any recorded plays"
+    }
+    return "Permanently delete $countPhrase from ${app.displayName}? Your tracking toggle and other apps' plays will stay untouched."
+}
+
 @Composable
 private fun TrackedAppRow(
     app: TrackedAppItem,
@@ -1100,7 +1112,7 @@ private fun TrackedAppRow(
     onRequestClearHistory: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val showOverflow = app.playCount > 0 || app.hasBeenSeen || app.isPinned
+    val showOverflow = shouldShowClearHistoryOverflow(app)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1227,12 +1239,6 @@ private fun ClearAppHistoryDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val countPhrase = if (app.playCount > 0) {
-        val word = if (app.playCount == 1) "play" else "plays"
-        "all ${app.playCount} recorded $word"
-    } else {
-        "any recorded plays"
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MikuColors.CardElevated,
@@ -1246,7 +1252,7 @@ private fun ClearAppHistoryDialog(
         },
         text = {
             Text(
-                text = "Permanently delete $countPhrase recorded from ${app.displayName}? Your tracking toggle and other apps' plays will stay untouched.",
+                text = formatClearAppHistoryMessage(app),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

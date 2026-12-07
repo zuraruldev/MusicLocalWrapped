@@ -1,9 +1,11 @@
 package com.zuraruldev.mikusongstracker.ui.stats
 
 import android.app.Application
+import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.zuraruldev.mikusongstracker.data.db.IgnoredEntryEntity
@@ -14,6 +16,7 @@ import com.zuraruldev.mikusongstracker.domain.TrackNormalizer
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -28,6 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -41,6 +45,7 @@ class RankedListViewModelTest {
     private lateinit var db: MikuDatabase
     private lateinit var dao: StatsDao
     private val viewModelStores = mutableListOf<ViewModelStore>()
+    private val createdViewModels = mutableListOf<ViewModel>()
 
     @Before
     fun setup() {
@@ -54,10 +59,19 @@ class RankedListViewModelTest {
 
     @After
     fun tearDown() {
+        val scopeJobs = createdViewModels.mapNotNull { it.viewModelScope.coroutineContext[Job] }
+        createdViewModels.clear()
         viewModelStores.forEach { it.clear() }
         viewModelStores.clear()
-        db.close()
+        runBlocking {
+            scopeJobs.forEach { it.join() }
+        }
+        if (::db.isInitialized) {
+            db.close()
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
         Dispatchers.resetMain()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -333,7 +347,9 @@ class RankedListViewModelTest {
                 clockMs = clockMs,
             ) as T
         }
-        return ViewModelProvider(store, factory)[RankedListViewModel::class.java]
+        return ViewModelProvider(store, factory)[RankedListViewModel::class.java].also {
+            createdViewModels += it
+        }
     }
 
     private suspend fun awaitState(

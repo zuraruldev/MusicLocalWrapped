@@ -270,13 +270,71 @@ class SettingsViewModelTest {
         assertTrue(state.trackedApps.first { it.packageName == "in.krosbits.musicolet" }.enabled)
         assertFalse(state.trackedApps.first { it.packageName == "com.android.chrome" }.enabled)
 
-        // Enabling a generic installed app persists a TrackedAppEntity row.
+        // Observed app with lastSeenEpochMs > 0L is marked hasBeenSeen.
+        val seenItem = state.trackedApps.first { it.packageName == "com.example.seenplayer" }
+        assertTrue(seenItem.hasBeenSeen)
+        assertTrue(seenItem.isPinned)
+
+        // Unseen generic app starts unpinned and not seen.
+        val initialNotes = state.trackedApps.first { it.packageName == "com.example.notes" }
+        assertFalse(initialNotes.hasBeenSeen)
+        assertFalse(initialNotes.isPinned)
+
+        // Enabling an unseen generic app pins it while enabled without marking hasBeenSeen.
         viewModel.setAppEnabled("com.example.notes", true)
         val afterEnable = awaitState(viewModel) { s ->
             s.trackedApps.first { it.packageName == "com.example.notes" }.enabled
         }
-        assertTrue(afterEnable.trackedApps.first { it.packageName == "com.example.notes" }.hasBeenSeen)
+        val enabledNotes = afterEnable.trackedApps.first { it.packageName == "com.example.notes" }
+        assertTrue(enabledNotes.enabled)
+        assertTrue(enabledNotes.isPinned)
+        assertFalse(enabledNotes.hasBeenSeen)
+        assertEquals(0L, dao.getTrackedApp("com.example.notes")!!.lastSeenEpochMs)
         assertTrue(dao.getTrackedApp("com.example.notes")!!.enabled)
+
+        // Turning the unseen app back off keeps hasBeenSeen == false and unpins it.
+        viewModel.setAppEnabled("com.example.notes", false)
+        val afterDisable = awaitState(viewModel) { s ->
+            !s.trackedApps.first { it.packageName == "com.example.notes" }.enabled
+        }
+        val disabledNotes = afterDisable.trackedApps.first { it.packageName == "com.example.notes" }
+        assertFalse(disabledNotes.enabled)
+        assertFalse(disabledNotes.hasBeenSeen)
+        assertFalse(disabledNotes.isPinned)
+        assertFalse(dao.getTrackedApp("com.example.notes")!!.enabled)
+    }
+
+    @Test
+    fun clearHistoryOverflowAndDialogMessageRespectPlayCountAndAvoidDuplicateRecorded() {
+        val seenZeroPlays = TrackedAppItem(
+            packageName = "com.spotify.music",
+            displayName = "Spotify",
+            enabled = true,
+            isKnownMusicApp = true,
+            hasBeenSeen = true,
+            isInstalled = true,
+            playCount = 0,
+            totalDurationMs = 0L,
+        )
+        assertFalse(shouldShowClearHistoryOverflow(seenZeroPlays))
+
+        val singlePlayApp = seenZeroPlays.copy(playCount = 1, totalDurationMs = 180_000L)
+        assertTrue(shouldShowClearHistoryOverflow(singlePlayApp))
+        assertEquals(
+            "Permanently delete all 1 recorded play from Spotify? Your tracking toggle and other apps' plays will stay untouched.",
+            formatClearAppHistoryMessage(singlePlayApp),
+        )
+
+        val multiPlayApp = seenZeroPlays.copy(playCount = 5, totalDurationMs = 900_000L)
+        assertTrue(shouldShowClearHistoryOverflow(multiPlayApp))
+        assertEquals(
+            "Permanently delete all 5 recorded plays from Spotify? Your tracking toggle and other apps' plays will stay untouched.",
+            formatClearAppHistoryMessage(multiPlayApp),
+        )
+        assertEquals(
+            "Permanently delete any recorded plays from Spotify? Your tracking toggle and other apps' plays will stay untouched.",
+            formatClearAppHistoryMessage(seenZeroPlays),
+        )
     }
 
     @Test

@@ -76,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zuraruldev.mikusongstracker.data.db.PeriodSummary
 import com.zuraruldev.mikusongstracker.tracking.OemGuidance
 import com.zuraruldev.mikusongstracker.tracking.OemSetupHelper
 import com.zuraruldev.mikusongstracker.tracking.TrackingHealth
@@ -106,6 +107,24 @@ internal fun formatListeningHours(totalDurationMs: Long): String {
     }
     val hours = totalDurationMs.toDouble() / MS_PER_HOUR.toDouble()
     return String.format(Locale.US, "%.1f hrs", hours)
+}
+
+/**
+ * Formats the Home "Top Songs" hub menu subtitle using the #1 track's own play count
+ * rather than the total period play count.
+ */
+internal fun formatTopSongMenuSubtitle(
+    summary: PeriodSummary,
+    period: TimePeriod = TimePeriod.MONTH,
+    selectedYear: Int = 0,
+): String {
+    val topTitle = summary.topSongTitle
+    return if (topTitle != null) {
+        val playWord = if (summary.topSongPlays == 1) "play" else "plays"
+        "#1: $topTitle • ${summary.topSongPlays} $playWord"
+    } else {
+        "Most played tracks (${periodLabel(period, selectedYear)})"
+    }
 }
 
 /**
@@ -308,12 +327,11 @@ internal fun HomeScreenContent(
             }
 
             item(key = "menu_top_songs") {
-                val periodLabel = periodLabel(uiState.selectedPeriod, uiState.selectedYear)
-                val subtitle = if (uiState.summary.topSongTitle != null) {
-                    "#1: ${uiState.summary.topSongTitle} • ${uiState.summary.totalSongs} plays"
-                } else {
-                    "Most played tracks ($periodLabel)"
-                }
+                val subtitle = formatTopSongMenuSubtitle(
+                    summary = uiState.summary,
+                    period = uiState.selectedPeriod,
+                    selectedYear = uiState.selectedYear,
+                )
                 HubMenuRowCard(
                     icon = Icons.Rounded.MusicNote,
                     badgeContainerColor = MikuColors.Primary,

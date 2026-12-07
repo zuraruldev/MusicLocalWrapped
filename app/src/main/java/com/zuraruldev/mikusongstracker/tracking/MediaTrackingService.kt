@@ -56,6 +56,99 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Returns the first non-blank trimmed string value for the given [MediaMetadata] [keys],
+ * ensuring empty-string (`""`) or whitespace tags fall through to subsequent fallback keys.
+ */
+internal fun MediaMetadata?.firstNonBlankString(vararg keys: String): String? =
+    keys.firstNotNullOfOrNull { key ->
+        this?.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+internal fun extractInlineBitmap(metadata: MediaMetadata?): Bitmap? {
+    if (metadata == null) return null
+    return metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+}
+
+internal fun extractArtUri(metadata: MediaMetadata?): String? =
+    metadata.firstNonBlankString(
+        MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+        MediaMetadata.METADATA_KEY_ART_URI,
+        MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+    )
+
+internal data class PendingArtSource(
+    val inlineBitmap: Bitmap?,
+    val notificationLargeIcon: Bitmap?,
+    val artUri: String?,
+)
+
+/**
+ * Updates cached cover art metadata for [trackKey], refreshing [PendingArtSource.notificationLargeIcon]
+ * whenever no inline bitmap is present so delayed media notification updates replace stale icons.
+ */
+internal fun cachePendingArtMetadata(
+    cache: MutableMap<String, PendingArtSource>,
+    trackKey: String,
+    metadata: MediaMetadata?,
+    fetchNotificationIcon: () -> Bitmap?,
+) {
+    if (metadata == null) return
+    val existing = cache[trackKey]
+    val inlineBitmap = extractInlineBitmap(metadata) ?: existing?.inlineBitmap
+    val artUri = extractArtUri(metadata) ?: existing?.artUri
+    val notificationIcon = if (inlineBitmap == null) {
+        fetchNotificationIcon() ?: existing?.notificationLargeIcon
+    } else {
+        null
+    }
+
+    if (inlineBitmap != null || notificationIcon != null || !artUri.isNullOrBlank()) {
+        cache[trackKey] = PendingArtSource(
+            inlineBitmap = inlineBitmap,
+            notificationLargeIcon = notificationIcon,
+            artUri = artUri,
+        )
+    }
+}
+
+/**
+ * Resolves the final [PendingArtSource] when a qualified play is recorded, refreshing the
+ * notification large icon from the settled active notification when `inlineBitmap == null` and
+ * `artUri == null` (or when a potentially stale notification icon was cached earlier).
+ */
+internal fun resolveArtSourceForNewPlay(
+    cache: MutableMap<String, PendingArtSource>,
+    trackKey: String,
+    metadataFallback: MediaMetadata?,
+    fallbackTrackKey: String?,
+    fetchNotificationIcon: () -> Bitmap?,
+): PendingArtSource? {
+    val cached = cache.remove(trackKey)
+    val isCurrentTrack = fallbackTrackKey == trackKey
+    if (cached != null) {
+        val shouldRefreshNotificationIcon = isCurrentTrack &&
+            cached.inlineBitmap == null &&
+            (cached.artUri.isNullOrBlank() || cached.notificationLargeIcon != null)
+        if (!shouldRefreshNotificationIcon) {
+            return cached
+        }
+        val refreshedIcon = fetchNotificationIcon() ?: cached.notificationLargeIcon
+        return cached.copy(notificationLargeIcon = refreshedIcon)
+    }
+    if (metadataFallback != null && isCurrentTrack) {
+        val inline = extractInlineBitmap(metadataFallback)
+        val uri = extractArtUri(metadataFallback)
+        val notifIcon = if (inline == null) fetchNotificationIcon() else null
+        if (inline != null || notifIcon != null || !uri.isNullOrBlank()) {
+            return PendingArtSource(inline, notifIcon, uri)
+        }
+    }
+    return null
+}
+
+/**
  * Listens to active Android [MediaController] sessions via [NotificationListenerService] and
  * [MediaSessionManager], drives [PlaybackSessionTracker], persists qualified plays and duration
  * updates to Room, caches cover art via [CoverArtRepository], and optionally runs a quiet
@@ -66,12 +159,6 @@ class MediaTrackingService : NotificationListenerService() {
     private data class RegisteredController(
         val controller: MediaController,
         val callback: MediaController.Callback,
-    )
-
-    private data class PendingArtSource(
-        val inlineBitmap: Bitmap?,
-        val notificationLargeIcon: Bitmap?,
-        val artUri: String?,
     )
 
     private sealed interface PersistWork {
@@ -432,7 +519,12 @@ class MediaTrackingService : NotificationListenerService() {
             TrackNormalizer.trackKey(it, snapshot.artist)
         }
         if (captureArtMetadata && snapshotTrackKey != null) {
-            cachePendingArtMetadata(snapshotTrackKey, packageName, metadata)
+            cachePendingArtMetadata(
+                cache = pendingArtByTrackKey,
+                trackKey = snapshotTrackKey,
+                metadata = metadata,
+                fetchNotificationIcon = { extractNotificationLargeIcon(packageName) },
+            )
         }
 
         val actions = tracker.onSnapshot(snapshot, nowMs)
@@ -468,14 +560,20 @@ class MediaTrackingService : NotificationListenerService() {
         metadata: MediaMetadata?,
         state: PlaybackState?,
     ): PlaybackSnapshot {
-        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_AUTHOR)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_WRITER)
-        val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+        val title = metadata.firstNonBlankString(
+            MediaMetadata.METADATA_KEY_TITLE,
+            MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
+        )
+        val artist = metadata.firstNonBlankString(
+            MediaMetadata.METADATA_KEY_ARTIST,
+            MediaMetadata.METADATA_KEY_ALBUM_ARTIST,
+            MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,
+            MediaMetadata.METADATA_KEY_AUTHOR,
+            MediaMetadata.METADATA_KEY_WRITER,
+        )
+        val album = metadata.firstNonBlankString(
+            MediaMetadata.METADATA_KEY_ALBUM,
+        )
         val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         val isPlaying = isPlayingState(state?.state)
         val positionMs = estimatePositionMs(state, durationMs)
@@ -505,43 +603,14 @@ class MediaTrackingService : NotificationListenerService() {
         return if (durationMs > 0L) minOf(estimated, durationMs) else estimated
     }
 
-    private fun cachePendingArtMetadata(
-        trackKey: String,
-        packageName: String,
-        metadata: MediaMetadata?,
-    ) {
-        if (metadata == null) return
-        val existing = pendingArtByTrackKey[trackKey]
-        val inlineBitmap = extractInlineBitmap(metadata) ?: existing?.inlineBitmap
-        val artUri = extractArtUri(metadata) ?: existing?.artUri
-        val notificationIcon = existing?.notificationLargeIcon
-            ?: if (inlineBitmap == null) extractNotificationLargeIcon(packageName) else null
-
-        if (inlineBitmap != null || notificationIcon != null || !artUri.isNullOrBlank()) {
-            pendingArtByTrackKey[trackKey] = PendingArtSource(
-                inlineBitmap = inlineBitmap,
-                notificationLargeIcon = notificationIcon,
-                artUri = artUri,
-            )
-        }
-    }
-
-    private fun extractInlineBitmap(metadata: MediaMetadata?): Bitmap? {
-        if (metadata == null) return null
-        return metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-    }
-
-    private fun extractArtUri(metadata: MediaMetadata?): String? {
-        if (metadata == null) return null
-        return metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)?.takeIf { it.isNotBlank() }
-            ?: metadata.getString(MediaMetadata.METADATA_KEY_ART_URI)?.takeIf { it.isNotBlank() }
-            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)?.takeIf { it.isNotBlank() }
-    }
-
     private fun extractNotificationLargeIcon(packageName: String): Bitmap? {
-        val notifications = runCatching { activeNotifications }.getOrNull() ?: return null
+        val notifications = try {
+            activeNotifications
+        } catch (_: SecurityException) {
+            return null
+        } catch (_: RuntimeException) {
+            return null
+        } ?: return null
         val match = notifications
             .filter { it.packageName == packageName }
             .maxByOrNull { sbn ->
@@ -554,10 +623,14 @@ class MediaTrackingService : NotificationListenerService() {
             } ?: return null
 
         val largeIcon = match.notification.getLargeIcon() ?: return null
-        return runCatching {
-            val drawable = largeIcon.loadDrawable(this) ?: return@runCatching null
+        return try {
+            val drawable = largeIcon.loadDrawable(this) ?: return null
             drawableToBitmap(drawable)
-        }.getOrNull()
+        } catch (_: SecurityException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap? {
@@ -673,20 +746,14 @@ class MediaTrackingService : NotificationListenerService() {
         if (actions.isEmpty()) return
         for (action in actions) {
             val artSource = if (action is TrackerAction.RecordNewPlay) {
-                val cached = pendingArtByTrackKey.remove(action.event.trackKey)
-                cached ?: if (metadataFallback != null && fallbackTrackKey == action.event.trackKey) {
-                    val pkg = pkgFallback ?: action.event.sourcePackage
-                    val inline = extractInlineBitmap(metadataFallback)
-                    val uri = extractArtUri(metadataFallback)
-                    val notifIcon = if (inline == null) extractNotificationLargeIcon(pkg) else null
-                    if (inline != null || notifIcon != null || !uri.isNullOrBlank()) {
-                        PendingArtSource(inline, notifIcon, uri)
-                    } else {
-                        null
-                    }
-                } else {
-                    null
-                }
+                val pkg = pkgFallback ?: action.event.sourcePackage
+                resolveArtSourceForNewPlay(
+                    cache = pendingArtByTrackKey,
+                    trackKey = action.event.trackKey,
+                    metadataFallback = metadataFallback,
+                    fallbackTrackKey = fallbackTrackKey,
+                    fetchNotificationIcon = { extractNotificationLargeIcon(pkg) },
+                )
             } else {
                 null
             }

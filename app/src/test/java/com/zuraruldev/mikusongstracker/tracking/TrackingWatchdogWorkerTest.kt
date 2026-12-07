@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -17,8 +18,10 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.zuraruldev.mikusongstracker.MainActivity
 import com.zuraruldev.mikusongstracker.data.prefs.AppPreferences
 import com.zuraruldev.mikusongstracker.data.prefs.UserPrefs
+import com.zuraruldev.mikusongstracker.ui.Routes
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -88,7 +91,20 @@ class TrackingWatchdogWorkerTest {
 
         val posted = shadowNm.allNotifications
         assertEquals(1, posted.size)
-        assertEquals("tracking_alerts", posted.single().channelId)
+        val notification = posted.single()
+        assertEquals("tracking_alerts", notification.channelId)
+
+        val contentPendingIntent = notification.contentIntent
+        assertNotNull(contentPendingIntent)
+        val savedIntent = Shadows.shadowOf(contentPendingIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, savedIntent.component?.className)
+        assertEquals(MainActivity.ACTION_OPEN_TRACKING_SETUP, savedIntent.action)
+        assertTrue((savedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertTrue((savedIntent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+        assertEquals(
+            Routes.SETTINGS,
+            MainActivity.resolveTargetRoute(savedIntent, hasNotificationAccess = true),
+        )
     }
 
     @Test
