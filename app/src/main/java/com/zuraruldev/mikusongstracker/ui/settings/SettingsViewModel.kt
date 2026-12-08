@@ -256,10 +256,10 @@ class SettingsViewModel(
 
     fun setDisconnectWarningEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            appPreferences.setDisconnectWarningEnabled(enabled)
             if (!enabled) {
                 onCancelDisconnectWarning()
             }
+            appPreferences.setDisconnectWarningEnabled(enabled)
         }
     }
 

@@ -46,6 +46,7 @@ import java.nio.file.Files
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -339,7 +340,7 @@ class SettingsViewModelTest {
 
     @Test
     fun disablingDisconnectWarningInvokesCancelHookAndTracksHealth() = runBlocking {
-        var cancelCalls = 0
+        val cancelCalls = AtomicInteger(0)
         val serviceBound = MutableStateFlow(true)
         var permState = SettingsPermissionState(
             hasNotificationAccess = true,
@@ -350,7 +351,7 @@ class SettingsViewModelTest {
 
         val viewModel = createViewModel(
             permissionStateProvider = { permState },
-            onCancelDisconnectWarning = { cancelCalls++ },
+            onCancelDisconnectWarning = { cancelCalls.incrementAndGet() },
             isServiceBoundFlow = serviceBound,
         )
 
@@ -361,7 +362,7 @@ class SettingsViewModelTest {
 
         viewModel.setDisconnectWarningEnabled(false)
         awaitState(viewModel) { !it.prefs.disconnectWarningEnabled }
-        assertEquals(1, cancelCalls)
+        assertEquals(1, cancelCalls.get())
 
         viewModel.setTrackingPaused(true)
         val paused = awaitState(viewModel) { it.prefs.trackingPaused }
