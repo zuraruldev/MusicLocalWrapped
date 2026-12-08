@@ -22,12 +22,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * UI state backing the Option B Card Hub Home screen.
@@ -43,10 +45,13 @@ data class HomeUiState(
     val trackingHealth: TrackingHealth,
     val nowPlaying: NowPlayingPreview?,
     val greetingName: String,
+    val bannerParticlesEnabled: Boolean = true,
     val isWrappedUnlocked: Boolean,
     val daysUntilWrapped: Int,
     val needsSetup: Boolean,
     val batteryUnrestricted: Boolean,
+    val isLoaded: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 private data class SelectionState(
@@ -82,7 +87,7 @@ private data class PeriodStats(
 class HomeViewModel(
     private val statsDao: StatsDao,
     appPreferences: AppPreferences,
-    private val todayProvider: () -> LocalDate = { LocalDate.now() },
+    private val todayProvider: () -> LocalDate = { LocalDate.now(ZoneId.systemDefault()) },
     private val hasNotificationAccessProvider: () -> Boolean = { false },
     private val isIgnoringBatteryOptimizationsProvider: () -> Boolean = { false },
     isServiceBoundFlow: StateFlow<Boolean> = TrackingStatusRegistry.isServiceBound,
@@ -104,9 +109,13 @@ class HomeViewModel(
     )
 
     private val permissionAndDateFlow = MutableStateFlow(initialPermission)
+    private val retryTrigger = MutableStateFlow(0)
 
-    private val periodStatsFlow: Flow<PeriodStats> = selectionFlow
-        .combine(permissionAndDateFlow) { selection, permAndDate ->
+    private val periodStatsFlow: Flow<Result<PeriodStats>> = combine(
+        selectionFlow,
+        permissionAndDateFlow,
+        retryTrigger,
+    ) { selection, permAndDate, retryEpoch ->
             val today = permAndDate.today
             val effectivePeriod = if (selection.selectedYear != today.year) {
                 TimePeriod.YEAR
@@ -124,10 +133,10 @@ class HomeViewModel(
                     TimePeriod.TODAY -> today.dayOfMonth
                     TimePeriod.MONTH, TimePeriod.YEAR -> null
                 },
-            )
+            ) to retryEpoch
         }
         .distinctUntilChanged()
-        .flatMapLatest { key ->
+        .flatMapLatest { (key, _) ->
             combine(
                 statsDao.observeSummary(
                     year = key.year,
@@ -148,12 +157,16 @@ class HomeViewModel(
                     dayOfMonth = key.dayOfMonth,
                 ),
             ) { summary, topArtists, appBreakdown ->
-                PeriodStats(
-                    queryKey = key,
-                    summary = summary,
-                    topArtistsPreview = formatTopArtistsPreview(topArtists),
-                    appBreakdownPreview = formatAppBreakdownPreview(appBreakdown),
+                Result.success(
+                    PeriodStats(
+                        queryKey = key,
+                        summary = summary,
+                        topArtistsPreview = formatTopArtistsPreview(topArtists),
+                        appBreakdownPreview = formatAppBreakdownPreview(appBreakdown),
+                    ),
                 )
+            }.catch { error ->
+                emit(Result.failure(error))
             }
         }
 
@@ -163,13 +176,20 @@ class HomeViewModel(
 
     val uiState: StateFlow<HomeUiState> = combine(
         periodStatsFlow,
-        statsDao.observeAvailableYears(),
+        statsDao.observeAvailableYears().catch { emit(emptyList()) },
         appPreferences.prefsFlow,
         permissionAndDateFlow,
         trackingFlow,
-    ) { periodStats, yearRows, prefs, permAndDate, (isBound, nowPlaying) ->
+    ) { periodStatsResult, yearRows, prefs, permAndDate, (isBound, nowPlaying) ->
         val today = permAndDate.today
-        val selectedYear = periodStats.queryKey.year
+        val selection = selectionFlow.value
+        val periodStats = periodStatsResult.getOrNull()
+        val selectedYear = periodStats?.queryKey?.year ?: selection.selectedYear
+        val selectedPeriod = periodStats?.queryKey?.period ?: if (selectedYear != today.year) {
+            TimePeriod.YEAR
+        } else {
+            selection.selectedPeriod
+        }
         val availableYears = (yearRows.map { it.year } + today.year + selectedYear)
             .distinct()
             .sortedDescending()
@@ -192,17 +212,22 @@ class HomeViewModel(
             selectedYear = selectedYear,
             currentYear = today.year,
             availableYears = availableYears,
-            selectedPeriod = periodStats.queryKey.period,
-            summary = periodStats.summary,
-            topArtistsPreview = periodStats.topArtistsPreview,
-            appBreakdownPreview = periodStats.appBreakdownPreview,
+            selectedPeriod = selectedPeriod,
+            summary = periodStats?.summary ?: PeriodSummary(),
+            topArtistsPreview = periodStats?.topArtistsPreview ?: NO_ARTISTS_PREVIEW,
+            appBreakdownPreview = periodStats?.appBreakdownPreview ?: NO_APPS_PREVIEW,
             trackingHealth = trackingHealth,
             nowPlaying = nowPlaying,
             greetingName = prefs.greetingName,
+            bannerParticlesEnabled = prefs.bannerParticlesEnabled,
             isWrappedUnlocked = isWrappedUnlocked,
             daysUntilWrapped = daysUntilWrapped,
             needsSetup = !permAndDate.hasNotificationAccess,
             batteryUnrestricted = permAndDate.batteryUnrestricted,
+            isLoaded = true,
+            errorMessage = periodStatsResult.exceptionOrNull()?.let {
+                "Could not load listening stats. Tap retry to reload."
+            },
         )
     }.stateIn(
         scope = viewModelScope,
@@ -222,6 +247,7 @@ class HomeViewModel(
             ),
             nowPlaying = nowPlayingFlow.value,
             greetingName = UserPrefs().greetingName,
+            bannerParticlesEnabled = UserPrefs().bannerParticlesEnabled,
             isWrappedUnlocked = WrappedUnlockPolicy.isUnlocked(
                 targetYear = initialToday.year,
                 today = initialToday,
@@ -233,8 +259,14 @@ class HomeViewModel(
             ),
             needsSetup = !initialPermission.hasNotificationAccess,
             batteryUnrestricted = initialPermission.batteryUnrestricted,
+            isLoaded = false,
+            errorMessage = null,
         ),
     )
+
+    fun retry() {
+        retryTrigger.update { it + 1 }
+    }
 
     fun selectPeriod(period: TimePeriod) {
         val currentYear = todayProvider().year
@@ -296,7 +328,7 @@ class HomeViewModel(
         fun factory(
             container: AppContainer,
             context: Context,
-            todayProvider: () -> LocalDate = { LocalDate.now() },
+            todayProvider: () -> LocalDate = { LocalDate.now(ZoneId.systemDefault()) },
         ): ViewModelProvider.Factory {
             val appContext = context.applicationContext ?: context
             return object : ViewModelProvider.Factory {

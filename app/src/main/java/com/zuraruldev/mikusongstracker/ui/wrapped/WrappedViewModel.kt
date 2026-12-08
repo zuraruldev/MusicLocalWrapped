@@ -16,13 +16,17 @@ import com.zuraruldev.mikusongstracker.domain.WrappedUnlockPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -55,6 +59,8 @@ data class WrappedUiState(
     val pastYears: List<YearOverviewRow> = emptyList(),
     val activeWrappedData: WrappedData? = null,
     val isLoadingWrapped: Boolean = true,
+    val wrappedError: String? = null,
+    val tabError: String? = null,
     val isExportingPoster: Boolean = false,
 )
 
@@ -62,12 +68,14 @@ private data class ActiveWrappedPayload(
     val year: Int? = null,
     val data: WrappedData? = null,
     val isLoading: Boolean = true,
+    val errorMessage: String? = null,
 )
 
 /**
  * Coordinates annual Wrapped unlock checks, past-year archive shortcuts, full-year [WrappedData]
  * loading, and off-main-thread 1080×1920 poster PNG export/share.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class WrappedViewModel(
     private val wrappedRepository: WrappedRepository,
     statsDao: StatsDao,
@@ -83,13 +91,22 @@ class WrappedViewModel(
 
     private val todayFlow = MutableStateFlow(initialToday)
     private val activeYearFlow = MutableStateFlow(initialActiveYear)
+    private val retryTriggerFlow = MutableStateFlow(0)
     private val wrappedPayloadFlow = MutableStateFlow(ActiveWrappedPayload(isLoading = true))
     private val isExportingFlow = MutableStateFlow(false)
 
     private val eventChannel = Channel<WrappedUiEvent>(Channel.BUFFERED)
     val events: Flow<WrappedUiEvent> = eventChannel.receiveAsFlow()
 
-    private val availableYearsFlow = statsDao.observeAvailableYears()
+    private val availableYearsResultFlow: Flow<Result<List<YearOverviewRow>>> =
+        retryTriggerFlow.flatMapLatest {
+            statsDao.observeAvailableYears()
+                .map<List<YearOverviewRow>, Result<List<YearOverviewRow>>> { Result.success(it) }
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(Result.failure(throwable))
+                }
+        }
 
     init {
         viewModelScope.launch {
@@ -97,8 +114,9 @@ class WrappedViewModel(
                 activeYearFlow,
                 todayFlow,
                 appPreferences.prefsFlow,
-                availableYearsFlow,
-            ) { targetYear, today, prefs, _ ->
+                availableYearsResultFlow,
+                retryTriggerFlow,
+            ) { targetYear, today, prefs, _, _ ->
                 targetYear to WrappedUnlockPolicy.isUnlocked(
                     targetYear = targetYear,
                     today = today,
@@ -110,6 +128,7 @@ class WrappedViewModel(
                         year = targetYear,
                         data = null,
                         isLoading = false,
+                        errorMessage = null,
                     )
                 } else {
                     val existingSameYear = wrappedPayloadFlow.value.data?.takeIf { it.year == targetYear }
@@ -117,20 +136,24 @@ class WrappedViewModel(
                         year = targetYear,
                         data = existingSameYear,
                         isLoading = existingSameYear == null,
+                        errorMessage = null,
                     )
+                    var loadError: String? = null
                     val loaded = try {
                         withContext(ioDispatcher) {
                             wrappedRepository.loadWrapped(targetYear)
                         }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        loadError = e.message ?: "Unable to load $targetYear Wrapped"
                         existingSameYear
                     }
                     wrappedPayloadFlow.value = ActiveWrappedPayload(
                         year = targetYear,
                         data = loaded,
                         isLoading = false,
+                        errorMessage = loadError,
                     )
                 }
             }
@@ -141,10 +164,14 @@ class WrappedViewModel(
         combine(activeYearFlow, todayFlow, appPreferences.prefsFlow) { activeYear, today, prefs ->
             Triple(activeYear, today, prefs)
         },
-        availableYearsFlow,
+        availableYearsResultFlow,
         wrappedPayloadFlow,
         isExportingFlow,
-    ) { (activeYear, today, prefs), yearRows, payload, isExporting ->
+    ) { (activeYear, today, prefs), yearRowsResult, payload, isExporting ->
+        val yearRows = yearRowsResult.getOrDefault(emptyList())
+        val tabError = yearRowsResult.exceptionOrNull()?.let {
+            it.message ?: "Unable to load Wrapped archive"
+        }
         val currentYear = today.year
         val isCurrentUnlocked = WrappedUnlockPolicy.isUnlocked(
             targetYear = currentYear,
@@ -182,6 +209,8 @@ class WrappedViewModel(
             pastYears = pastYears,
             activeWrappedData = payload.data?.takeIf { it.year == activeYear && isActiveUnlocked },
             isLoadingWrapped = payload.isLoading || payload.year != activeYear,
+            wrappedError = payload.errorMessage?.takeIf { payload.year == activeYear && isActiveUnlocked },
+            tabError = tabError,
             isExportingPoster = isExporting,
         )
     }.stateIn(
@@ -218,6 +247,10 @@ class WrappedViewModel(
 
     fun refreshAvailability() {
         todayFlow.value = todayProvider()
+    }
+
+    fun retryLoad() {
+        retryTriggerFlow.value += 1
     }
 
     fun savePoster(context: Context) {

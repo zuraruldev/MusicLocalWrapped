@@ -51,6 +51,7 @@ data class BackupPrefs(
     val disconnectWarningEnabled: Boolean = true,
     val persistentNotificationEnabled: Boolean = false,
     val previewWrappedEarly: Boolean = false,
+    val bannerParticlesEnabled: Boolean = true,
     val greetingName: String = "master",
     val supportUrl: String = "https://github.com/zuraruldev/MusicLocalWrapped",
 ) {
@@ -60,6 +61,7 @@ data class BackupPrefs(
         disconnectWarningEnabled = disconnectWarningEnabled,
         persistentNotificationEnabled = persistentNotificationEnabled,
         previewWrappedEarly = previewWrappedEarly,
+        bannerParticlesEnabled = bannerParticlesEnabled,
         greetingName = greetingName,
         supportUrl = supportUrl,
     )
@@ -157,6 +159,7 @@ internal fun UserPrefs.toBackupModel(): BackupPrefs = BackupPrefs(
     disconnectWarningEnabled = disconnectWarningEnabled,
     persistentNotificationEnabled = persistentNotificationEnabled,
     previewWrappedEarly = previewWrappedEarly,
+    bannerParticlesEnabled = bannerParticlesEnabled,
     greetingName = greetingName,
     supportUrl = supportUrl,
 )

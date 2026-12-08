@@ -11,11 +11,13 @@ import com.zuraruldev.mikusongstracker.data.db.RankedSong
 import com.zuraruldev.mikusongstracker.data.db.StatsDao
 import com.zuraruldev.mikusongstracker.di.AppContainer
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -49,6 +51,8 @@ data class RankedListUiState(
     val artists: List<RankedArtist> = emptyList(),
     val albums: List<RankedAlbum> = emptyList(),
     val appBreakdown: List<AppBreakdownRow> = emptyList(),
+    val isLoaded: Boolean = false,
+    val errorMessage: String? = null,
 ) {
     val lockedToYear: Boolean
         get() = year != currentYear
@@ -109,8 +113,9 @@ class RankedListViewModel(
     )
 
     private val modeState = MutableStateFlow(initialMode)
+    private val retryTrigger = MutableStateFlow(0)
 
-    private val rankedDataFlow: Flow<RankedQuerySnapshot> = filterState
+    private val queryKeyFlow: Flow<QueryKey> = filterState
         .map { filter ->
             val today = todayProvider()
             val effectivePeriod = resolvePeriod(
@@ -134,60 +139,74 @@ class RankedListViewModel(
             )
         }
         .distinctUntilChanged()
-        .flatMapLatest { key ->
-            combine(
-                statsDao.observeTopSongs(
-                    year = key.year,
-                    month = key.month,
-                    dayOfMonth = key.dayOfMonth,
-                    sourcePackage = key.selectedAppPackage,
-                    limit = TOP_LIMIT,
-                ),
-                statsDao.observeTopArtists(
-                    year = key.year,
-                    month = key.month,
-                    dayOfMonth = key.dayOfMonth,
-                    sourcePackage = key.selectedAppPackage,
-                    limit = TOP_LIMIT,
-                ),
-                statsDao.observeTopAlbums(
-                    year = key.year,
-                    month = key.month,
-                    dayOfMonth = key.dayOfMonth,
-                    sourcePackage = key.selectedAppPackage,
-                    limit = TOP_LIMIT,
-                ),
-                statsDao.observeAppBreakdown(
-                    year = key.year,
-                    month = key.month,
-                    dayOfMonth = key.dayOfMonth,
-                ),
-            ) { songs, artists, albums, breakdown ->
-                RankedQuerySnapshot(
-                    key = key,
-                    songs = songs,
-                    artists = artists,
-                    albums = albums,
-                    appBreakdown = breakdown,
-                )
+
+    private val rankedDataFlow: Flow<Pair<QueryKey, Result<RankedQuerySnapshot>>> =
+        combine(queryKeyFlow, retryTrigger) { key, retryCount -> key to retryCount }
+            .flatMapLatest { (key, _) ->
+                combine(
+                    statsDao.observeTopSongs(
+                        year = key.year,
+                        month = key.month,
+                        dayOfMonth = key.dayOfMonth,
+                        sourcePackage = key.selectedAppPackage,
+                        limit = TOP_LIMIT,
+                    ),
+                    statsDao.observeTopArtists(
+                        year = key.year,
+                        month = key.month,
+                        dayOfMonth = key.dayOfMonth,
+                        sourcePackage = key.selectedAppPackage,
+                        limit = TOP_LIMIT,
+                    ),
+                    statsDao.observeTopAlbums(
+                        year = key.year,
+                        month = key.month,
+                        dayOfMonth = key.dayOfMonth,
+                        sourcePackage = key.selectedAppPackage,
+                        limit = TOP_LIMIT,
+                    ),
+                    statsDao.observeAppBreakdown(
+                        year = key.year,
+                        month = key.month,
+                        dayOfMonth = key.dayOfMonth,
+                    ),
+                ) { songs, artists, albums, breakdown ->
+                    key to Result.success(
+                        RankedQuerySnapshot(
+                            key = key,
+                            songs = songs,
+                            artists = artists,
+                            albums = albums,
+                            appBreakdown = breakdown,
+                        ),
+                    )
+                }.catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(key to Result.failure(throwable))
+                }
             }
-        }
 
     val uiState: StateFlow<RankedListUiState> = combine(
         rankedDataFlow,
         modeState,
-    ) { snapshot, mode ->
+    ) { (key, result), mode ->
+        val snapshot = result.getOrNull()
+        val error = result.exceptionOrNull()?.let {
+            it.message ?: "Unable to load listening stats"
+        }
         RankedListUiState(
-            year = snapshot.key.year,
-            currentYear = snapshot.key.currentYear,
-            period = snapshot.key.period,
-            selectedAppPackage = snapshot.key.selectedAppPackage,
-            availableApps = snapshot.appBreakdown,
+            year = key.year,
+            currentYear = key.currentYear,
+            period = key.period,
+            selectedAppPackage = key.selectedAppPackage,
+            availableApps = snapshot?.appBreakdown.orEmpty(),
             mode = mode,
-            songs = snapshot.songs,
-            artists = snapshot.artists,
-            albums = snapshot.albums,
-            appBreakdown = snapshot.appBreakdown,
+            songs = snapshot?.songs.orEmpty(),
+            artists = snapshot?.artists.orEmpty(),
+            albums = snapshot?.albums.orEmpty(),
+            appBreakdown = snapshot?.appBreakdown.orEmpty(),
+            isLoaded = true,
+            errorMessage = error,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -200,6 +219,10 @@ class RankedListViewModel(
             mode = initialMode,
         ),
     )
+
+    fun retry() {
+        retryTrigger.value += 1
+    }
 
     fun selectMode(mode: RankingMode) {
         modeState.value = mode

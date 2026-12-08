@@ -68,8 +68,10 @@ internal fun extractInlineBitmap(metadata: MediaMetadata?): Bitmap? {
     if (metadata == null) return null
     return metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
         ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 }
+
+internal fun extractDisplayIconBitmap(metadata: MediaMetadata?): Bitmap? =
+    metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
 internal fun extractArtUri(metadata: MediaMetadata?): String? =
     metadata.firstNonBlankString(
@@ -99,7 +101,9 @@ internal fun cachePendingArtMetadata(
     val inlineBitmap = extractInlineBitmap(metadata) ?: existing?.inlineBitmap
     val artUri = extractArtUri(metadata) ?: existing?.artUri
     val notificationIcon = if (inlineBitmap == null) {
-        fetchNotificationIcon() ?: existing?.notificationLargeIcon
+        fetchNotificationIcon()
+            ?: extractDisplayIconBitmap(metadata)
+            ?: existing?.notificationLargeIcon
     } else {
         null
     }
@@ -140,7 +144,11 @@ internal fun resolveArtSourceForNewPlay(
     if (metadataFallback != null && isCurrentTrack) {
         val inline = extractInlineBitmap(metadataFallback)
         val uri = extractArtUri(metadataFallback)
-        val notifIcon = if (inline == null) fetchNotificationIcon() else null
+        val notifIcon = if (inline == null) {
+            fetchNotificationIcon() ?: extractDisplayIconBitmap(metadataFallback)
+        } else {
+            null
+        }
         if (inline != null || notifIcon != null || !uri.isNullOrBlank()) {
             return PendingArtSource(inline, notifIcon, uri)
         }
@@ -941,7 +949,7 @@ class MediaTrackingService : NotificationListenerService() {
         val active = TrackingStatusRegistry.nowPlaying.value
         return when {
             currentPrefs.trackingPaused -> "Tracking paused"
-            active != null -> "${active.title} — ${active.artist}"
+            active != null -> "${active.title} • ${active.artist}"
             else -> "Listening for active music players"
         }
     }
@@ -984,7 +992,7 @@ class MediaTrackingService : NotificationListenerService() {
         const val TICK_INTERVAL_MS = 5_000L
         const val MAX_PENDING_ART_CACHE = 16
         const val MAX_SESSION_PLAY_ID_CACHE = 64
-        const val MAX_FALLBACK_ICON_PX = 480
+        const val MAX_FALLBACK_ICON_PX = 1024
         const val DEFAULT_FALLBACK_ICON_PX = 256
     }
 }

@@ -10,8 +10,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
@@ -49,7 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -116,6 +117,7 @@ fun WrappedPosterScreen(
     onSharePoster: (Context) -> Unit,
     modifier: Modifier = Modifier,
     onReplayStory: (() -> Unit)? = null,
+    onRetry: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -171,7 +173,7 @@ fun WrappedPosterScreen(
                     )
                 }
                 Text(
-                    text = "${uiState.activeYear} Wrapped Poster",
+                    text = "${uiState.activeYear} Wrapped",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.OnSurface,
@@ -230,7 +232,7 @@ fun WrappedPosterScreen(
                     MikuCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = "Unable to load ${uiState.activeYear} Wrapped poster",
@@ -238,10 +240,25 @@ fun WrappedPosterScreen(
                                 color = MikuColors.OnSurface,
                             )
                             Text(
-                                text = "Please go back and try opening this year again.",
+                                text = uiState.wrappedError
+                                    ?: "Please try again or go back to reopen this year.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MikuColors.OnSurfaceVariant,
                             )
+                            Button(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MikuColors.Primary,
+                                    contentColor = MikuColors.OnPrimary,
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                 }
@@ -282,50 +299,23 @@ private fun PosterHeroHeader(year: Int) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(212.dp),
-        shape = RoundedCornerShape(22.dp),
+            .height(216.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MikuColors.Card,
         border = BorderStroke(1.5.dp, MikuColors.BrandTeal),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Frame portrait Miku art cleanly on the right so her face and 01 guitar remain unobstructed.
-            Image(
-                painter = painterResource(id = R.drawable.uwu_banner_theme),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxWidth(0.54f)
-                    .fillMaxHeight(),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to MikuColors.Card,
-                            0.46f to MikuColors.Card,
-                            0.68f to MikuColors.Card.copy(alpha = 0.72f),
-                            1.0f to MikuColors.Card.copy(alpha = 0.08f),
-                        ),
-                    ),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.65f to MikuColors.Card.copy(alpha = 0f),
-                            1.0f to MikuColors.Card.copy(alpha = 0.72f),
-                        ),
-                    ),
-            )
-
+        // Side-by-side split keeps Miku's artwork crisp and vibrant with zero dark fade scrim.
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(20.dp),
+                    .weight(0.52f)
+                    .padding(start = 10.dp, end = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
@@ -333,10 +323,12 @@ private fun PosterHeroHeader(year: Int) {
                     color = MikuColors.PrimaryContainer,
                 ) {
                     Text(
-                        text = "MIKUSONGSTRACKER",
+                        text = "MikuSongsTracker",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MikuColors.OnPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -347,7 +339,7 @@ private fun PosterHeroHeader(year: Int) {
                     color = MikuColors.Primary,
                 )
                 Text(
-                    text = "WRAPPED",
+                    text = "Wrapped",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.OnSurface,
@@ -356,8 +348,21 @@ private fun PosterHeroHeader(year: Int) {
                     text = "Your Year in Music",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MikuColors.OnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            Image(
+                painter = painterResource(id = R.drawable.uwu_banner_theme),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .weight(0.48f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(18.dp)),
+            )
         }
     }
 }
@@ -374,8 +379,8 @@ private fun PosterTotalsRow(data: WrappedData) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "LISTENING TIME",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Listening Time",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.Primary,
                 )
@@ -399,8 +404,8 @@ private fun PosterTotalsRow(data: WrappedData) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "SONGS PLAYED",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Songs Played",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.Primary,
                 )
@@ -435,15 +440,15 @@ private fun PosterTopFiveSongsCard(data: WrappedData) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "TOP 5 SONGS",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "Top 5 Songs",
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.Primary,
                 )
                 Text(
-                    text = "MOST PLAYED",
+                    text = "Most Played",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MikuColors.Outline,
+                    color = MikuColors.OnSurfaceVariant,
                 )
             }
 
@@ -545,8 +550,8 @@ private fun PosterTopArtistAndAlbumRow(data: WrappedData) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "#1 ARTIST",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "#1 Artist",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.Primary,
                 )
@@ -582,8 +587,8 @@ private fun PosterTopArtistAndAlbumRow(data: WrappedData) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "#1 ALBUM",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "#1 Album",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.BrandTeal,
                 )
@@ -634,8 +639,8 @@ private fun PosterAppBreakdownCard(data: WrappedData) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "WHERE YOU LISTENED",
-                style = MaterialTheme.typography.labelLarge,
+                text = "Where You Listened",
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MikuColors.Primary,
             )
@@ -725,7 +730,10 @@ private fun PosterActionBar(
                     enabled = !isExporting,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, MikuColors.Primary),
-                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     if (isExporting) {
                         CircularProgressIndicator(
@@ -743,7 +751,7 @@ private fun PosterActionBar(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Save to Gallery",
+                        text = "Save Poster",
                         color = MikuColors.Primary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -759,7 +767,10 @@ private fun PosterActionBar(
                         contentColor = MikuColors.OnPrimary,
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -824,7 +835,7 @@ internal fun WrappedLockedPlayerCard(
                     contentColor = MikuColors.OnPrimaryContainer,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.AutoStories,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )

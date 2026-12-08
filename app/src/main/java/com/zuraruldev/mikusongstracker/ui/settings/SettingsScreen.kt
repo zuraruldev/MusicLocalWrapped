@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,10 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -57,7 +57,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -87,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,7 +98,9 @@ import com.zuraruldev.mikusongstracker.BuildConfig
 import com.zuraruldev.mikusongstracker.data.db.IgnoredEntryEntity
 import com.zuraruldev.mikusongstracker.tracking.OemSetupHelper
 import com.zuraruldev.mikusongstracker.tracking.TrackingHealth
+import com.zuraruldev.mikusongstracker.ui.components.CardGroupPosition
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
+import com.zuraruldev.mikusongstracker.ui.components.MikuChevronBadge
 import com.zuraruldev.mikusongstracker.ui.components.MikuSectionHeader
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.home.OemGuidanceDialog
@@ -239,6 +241,13 @@ fun SettingsScreen(
             onRequestAudioStorage = {
                 audioStorageLauncher.launch(audioArtPermissionName())
             },
+            onOpenAppSettings = {
+                val appDetailsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                )
+                launchSettingsIntent(context, appDetailsIntent)
+            },
             onOpenTrackedApps = {
                 viewModel.refreshInstalledApps()
                 showTrackedAppsSheet = true
@@ -257,6 +266,7 @@ fun SettingsScreen(
                 }
             },
             onTogglePreviewWrapped = viewModel::setPreviewWrappedEarly,
+            onToggleBannerParticles = viewModel::setBannerParticlesEnabled,
             onEditGreetingName = { showGreetingDialog = true },
             onOpenSupportUrl = {
                 val url = uiState.prefs.supportUrl
@@ -296,6 +306,8 @@ fun SettingsScreen(
         TrackedAppsBottomSheet(
             apps = uiState.trackedApps,
             isLoading = uiState.isLoadingInstalledApps,
+            errorMessage = uiState.installedAppsError,
+            onRetry = viewModel::refreshInstalledApps,
             onDismiss = { showTrackedAppsSheet = false },
             onToggleApp = viewModel::setAppEnabled,
             onRequestClearHistory = { app -> pendingClearApp = app },
@@ -350,12 +362,14 @@ internal fun SettingsScreenContent(
     onTogglePersistentNotification: (Boolean) -> Unit,
     onRequestPostNotifications: () -> Unit,
     onRequestAudioStorage: () -> Unit,
+    onOpenAppSettings: () -> Unit = {},
     onOpenTrackedApps: () -> Unit,
     onSelectMaxDuration: (Int?) -> Unit,
     onOpenIgnoredEntries: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onTogglePreviewWrapped: (Boolean) -> Unit,
+    onToggleBannerParticles: (Boolean) -> Unit = {},
     onEditGreetingName: () -> Unit,
     onOpenSupportUrl: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -408,6 +422,7 @@ internal fun SettingsScreenContent(
                     onTogglePersistentNotification = onTogglePersistentNotification,
                     onRequestPostNotifications = onRequestPostNotifications,
                     onRequestAudioStorage = onRequestAudioStorage,
+                    onOpenAppSettings = onOpenAppSettings,
                 )
             }
 
@@ -462,7 +477,7 @@ internal fun SettingsScreenContent(
             item(key = "header_extras") {
                 Spacer(modifier = Modifier.height(2.dp))
                 MikuSectionHeader(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = Icons.Rounded.Favorite,
                     title = "Extras & Support",
                 )
             }
@@ -471,6 +486,7 @@ internal fun SettingsScreenContent(
                 ExtrasAndSupportCard(
                     uiState = uiState,
                     onTogglePreviewWrapped = onTogglePreviewWrapped,
+                    onToggleBannerParticles = onToggleBannerParticles,
                     onEditGreetingName = onEditGreetingName,
                     onOpenSupportUrl = onOpenSupportUrl,
                     onOpenAbout = onOpenAbout,
@@ -491,6 +507,7 @@ private fun TrackingReliabilityCard(
     onTogglePersistentNotification: (Boolean) -> Unit,
     onRequestPostNotifications: () -> Unit,
     onRequestAudioStorage: () -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
     val permissions = uiState.permissions
     val prefs = uiState.prefs
@@ -502,46 +519,65 @@ private fun TrackingReliabilityCard(
         TrackingHealth.DISCONNECTED -> "Disconnected" to MikuColors.AccentCoral
     }
 
-    MikuCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            SettingsToggleRow(
-                title = "Pause Tracking",
-                subtitle = if (prefs.trackingPaused) {
-                    "Paused — new plays won't be recorded"
-                } else {
-                    "Status: $healthLabel — counting plays automatically"
-                },
-                checked = prefs.trackingPaused,
-                onCheckedChange = onSetTrackingPaused,
-                badgeLabel = healthLabel,
-                badgeColor = healthColor,
-            )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        MikuCard(
+            groupPosition = CardGroupPosition.TOP,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsToggleRow(
+                    title = "Pause Tracking",
+                    subtitle = if (prefs.trackingPaused) {
+                        "Paused: new plays won't be recorded"
+                    } else {
+                        "Status: $healthLabel • counting plays automatically"
+                    },
+                    checked = prefs.trackingPaused,
+                    onCheckedChange = onSetTrackingPaused,
+                    badgeLabel = healthLabel,
+                    badgeColor = healthColor,
+                )
+            }
+        }
 
-            SettingsRowDivider()
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Notification Access",
+                    subtitle = if (permissions.hasNotificationAccess) {
+                        "Granted • reading active music sessions locally"
+                    } else {
+                        "Required: allow listener access to count plays"
+                    },
+                    statusText = if (permissions.hasNotificationAccess) "Granted" else "Grant",
+                    statusColor = if (permissions.hasNotificationAccess) MikuColors.AccentMint else MikuColors.Warning,
+                    onClick = onOpenNotificationAccess,
+                )
+            }
+        }
 
-            SettingsActionRow(
-                icon = Icons.Rounded.NotificationsActive,
-                title = "Notification Access",
-                subtitle = if (permissions.hasNotificationAccess) {
-                    "Granted — reading active music sessions locally"
-                } else {
-                    "Required — allow listener access to count plays"
-                },
-                statusText = if (permissions.hasNotificationAccess) "Granted" else "Grant",
-                statusColor = if (permissions.hasNotificationAccess) MikuColors.AccentMint else MikuColors.Warning,
-                onClick = onOpenNotificationAccess,
-            )
-
-            SettingsRowDivider()
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 SettingsActionRow(
                     icon = Icons.Rounded.BatteryChargingFull,
                     title = "Battery Optimization",
                     subtitle = if (permissions.batteryUnrestricted) {
-                        "Unrestricted — background listener protected"
+                        "Unrestricted • background listener protected"
                     } else {
-                        "Optimized — Android may stop tracking in background"
+                        "Optimized: Android may stop tracking in background"
                     },
                     statusText = if (permissions.batteryUnrestricted) "Unrestricted" else "Configure",
                     statusColor = if (permissions.batteryUnrestricted) MikuColors.AccentMint else MikuColors.Warning,
@@ -552,7 +588,9 @@ private fun TrackingReliabilityCard(
                     onClick = onShowOemGuidance,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MikuColors.SecondaryContainer),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Text(
                         text = "OEM Background Setup Guide",
@@ -561,59 +599,76 @@ private fun TrackingReliabilityCard(
                     )
                 }
             }
+        }
 
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                title = "Disconnect Warning",
-                subtitle = "Notify if Android kills background tracking while permission is granted",
-                checked = prefs.disconnectWarningEnabled,
-                onCheckedChange = onToggleDisconnectWarning,
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                prefs.disconnectWarningEnabled &&
-                !permissions.hasPostNotificationsPermission
-            ) {
-                MissingPostNotificationNotice(onGrantClick = onRequestPostNotifications)
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsToggleRow(
+                    title = "Disconnect Warning",
+                    subtitle = "Notify if Android kills background tracking while permission is granted",
+                    checked = prefs.disconnectWarningEnabled,
+                    onCheckedChange = onToggleDisconnectWarning,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    prefs.disconnectWarningEnabled &&
+                    !permissions.hasPostNotificationsPermission
+                ) {
+                    MissingPostNotificationNotice(onGrantClick = onRequestPostNotifications)
+                }
             }
+        }
 
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                title = "Quiet Persistent Status Notification",
-                subtitle = "Opt-in silent keep-alive notification for aggressive OEM battery savers",
-                checked = prefs.persistentNotificationEnabled,
-                onCheckedChange = onTogglePersistentNotification,
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                prefs.persistentNotificationEnabled &&
-                !permissions.hasPostNotificationsPermission
-            ) {
-                MissingPostNotificationNotice(onGrantClick = onRequestPostNotifications)
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsToggleRow(
+                    title = "Quiet Persistent Status Notification",
+                    subtitle = "Opt-in silent keep-alive notification for aggressive OEM battery savers",
+                    checked = prefs.persistentNotificationEnabled,
+                    onCheckedChange = onTogglePersistentNotification,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    prefs.persistentNotificationEnabled &&
+                    !permissions.hasPostNotificationsPermission
+                ) {
+                    MissingPostNotificationNotice(onGrantClick = onRequestPostNotifications)
+                }
             }
+        }
 
-            SettingsRowDivider()
-
-            SettingsActionRow(
-                icon = Icons.Rounded.Album,
-                title = "Local Album Art Permission",
-                subtitle = if (permissions.hasAudioStoragePermission) {
-                    "Granted — embedded cover art enabled for local files"
-                } else {
-                    "Optional — read embedded covers from offline MP3/FLAC files"
-                },
-                statusText = if (permissions.hasAudioStoragePermission) "Granted" else "Allow",
-                statusColor = if (permissions.hasAudioStoragePermission) {
-                    MikuColors.AccentMint
-                } else {
-                    MikuColors.Primary
-                },
-                onClick = {
-                    if (!permissions.hasAudioStoragePermission) {
-                        onRequestAudioStorage()
-                    }
-                },
-            )
+        MikuCard(
+            groupPosition = CardGroupPosition.BOTTOM,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Album,
+                    title = "Local Album Art Permission",
+                    subtitle = if (permissions.hasAudioStoragePermission) {
+                        "Granted • tap to manage in app settings"
+                    } else {
+                        "Optional: read embedded covers from offline MP3/FLAC files"
+                    },
+                    statusText = if (permissions.hasAudioStoragePermission) "Granted" else "Allow",
+                    statusColor = if (permissions.hasAudioStoragePermission) {
+                        MikuColors.AccentMint
+                    } else {
+                        MikuColors.Primary
+                    },
+                    onClick = {
+                        if (permissions.hasAudioStoragePermission) {
+                            onOpenAppSettings()
+                        } else {
+                            onRequestAudioStorage()
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -626,14 +681,20 @@ private fun MissingPostNotificationNotice(onGrantClick: () -> Unit) {
         shape = RoundedCornerShape(12.dp),
         color = MikuColors.Warning.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, MikuColors.Warning.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp),
     ) {
-        Text(
-            text = "Allow Notifications permission so Android can show this alert — tap to grant",
-            style = MaterialTheme.typography.labelMedium,
-            color = MikuColors.Warning,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "Allow Notifications permission so Android can show this alert (tap to grant)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MikuColors.Warning,
+            )
+        }
     }
 }
 
@@ -689,11 +750,7 @@ private fun TrackedAppsSummaryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MikuColors.OnSurfaceVariant,
-            )
+            MikuChevronBadge()
         }
     }
 }
@@ -705,68 +762,83 @@ private fun FiltersAndIgnoreCard(
     onSelectMaxDuration: (Int?) -> Unit,
     onOpenIgnoredEntries: () -> Unit,
 ) {
-    MikuCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "Max Track Duration",
-                style = MaterialTheme.typography.titleSmall,
-                color = MikuColors.OnSurface,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Skip podcasts, livestreams, and long mixes longer than this limit",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MikuColors.OnSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        MikuCard(
+            groupPosition = CardGroupPosition.TOP,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Max Track Duration",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MikuColors.OnSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Skip podcasts, livestreams, and long mixes longer than this limit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MikuColors.OnSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MAX_DURATION_OPTIONS.forEach { (minutes, label) ->
-                    val selected = selectedMaxDurationMinutes == minutes
-                    Surface(
-                        onClick = { onSelectMaxDuration(minutes) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) MikuColors.PrimaryContainer else MikuColors.ChipSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MikuColors.Primary else MikuColors.SecondaryContainer,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                            contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MAX_DURATION_OPTIONS.forEach { (minutes, label) ->
+                        val selected = selectedMaxDurationMinutes == minutes
+                        Surface(
+                            onClick = { onSelectMaxDuration(minutes) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) MikuColors.Primary else MikuColors.ChipSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MikuColors.Primary else MikuColors.SecondaryContainer,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 44.dp),
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MikuColors.OnPrimaryContainer else MikuColors.OnSurfaceVariant,
-                                maxLines = 1,
-                            )
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MikuColors.OnPrimary else MikuColors.OnSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
 
-            SettingsRowDivider()
-
-            val ignoreSubtitle = when (ignoredCount) {
-                0 -> "No hidden songs or artists"
-                1 -> "1 hidden song or artist — tap to restore"
-                else -> "$ignoredCount hidden songs & artists — tap to restore"
+        MikuCard(
+            groupPosition = CardGroupPosition.BOTTOM,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                val ignoreSubtitle = when (ignoredCount) {
+                    0 -> "No hidden songs or artists"
+                    1 -> "1 hidden song or artist • tap to restore"
+                    else -> "$ignoredCount hidden songs & artists • tap to restore"
+                }
+                SettingsActionRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = "Ignored Entries",
+                    subtitle = ignoreSubtitle,
+                    statusText = "$ignoredCount",
+                    statusColor = if (ignoredCount > 0) MikuColors.Primary else MikuColors.OnSurfaceVariant,
+                    onClick = onOpenIgnoredEntries,
+                )
             }
-            SettingsActionRow(
-                icon = Icons.Rounded.VisibilityOff,
-                title = "Ignored Entries",
-                subtitle = ignoreSubtitle,
-                statusText = "$ignoredCount",
-                statusColor = if (ignoredCount > 0) MikuColors.Primary else MikuColors.OnSurfaceVariant,
-                onClick = onOpenIgnoredEntries,
-            )
         }
     }
 }
@@ -828,7 +900,9 @@ private fun BackupAndRestoreCard(
                         contentColor = MikuColors.OnPrimary,
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Upload,
@@ -849,7 +923,9 @@ private fun BackupAndRestoreCard(
                     enabled = !backupState.isRunning,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MikuColors.BrandTeal),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Download,
@@ -875,51 +951,89 @@ private fun BackupAndRestoreCard(
 private fun ExtrasAndSupportCard(
     uiState: SettingsUiState,
     onTogglePreviewWrapped: (Boolean) -> Unit,
+    onToggleBannerParticles: (Boolean) -> Unit,
     onEditGreetingName: () -> Unit,
     onOpenSupportUrl: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
-    MikuCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            SettingsToggleRow(
-                title = "Preview Current Year Wrapped",
-                subtitle = "Unlock ${uiState.currentYear} Wrapped slides and poster before December 15",
-                checked = uiState.prefs.previewWrappedEarly,
-                onCheckedChange = onTogglePreviewWrapped,
-            )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        MikuCard(
+            groupPosition = CardGroupPosition.TOP,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsToggleRow(
+                    title = "Preview Current Year Wrapped",
+                    subtitle = "Unlock ${uiState.currentYear} Wrapped slides and poster before December 15",
+                    checked = uiState.prefs.previewWrappedEarly,
+                    onCheckedChange = onTogglePreviewWrapped,
+                )
+            }
+        }
 
-            SettingsRowDivider()
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsToggleRow(
+                    title = "Banner Particle Animation",
+                    subtitle = "Animate drifting teal constellation particles on the Home banner",
+                    checked = uiState.prefs.bannerParticlesEnabled,
+                    onCheckedChange = onToggleBannerParticles,
+                )
+            }
+        }
 
-            SettingsActionRow(
-                icon = Icons.Rounded.Person,
-                title = "Banner Greeting Name",
-                subtitle = "Shown on Home banner: \"Hi, ${uiState.prefs.greetingName}\"",
-                statusText = "Edit",
-                statusColor = MikuColors.Primary,
-                onClick = onEditGreetingName,
-            )
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Person,
+                    title = "Banner Greeting Name",
+                    subtitle = "Shown on Home banner: \"Hi, ${uiState.prefs.greetingName}\"",
+                    statusText = "Edit",
+                    statusColor = MikuColors.Primary,
+                    onClick = onEditGreetingName,
+                )
+            }
+        }
 
-            SettingsRowDivider()
+        MikuCard(
+            groupPosition = CardGroupPosition.MIDDLE,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Favorite,
+                    title = "Support the Developer",
+                    subtitle = "Open project page & support options in your browser",
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    statusColor = MikuColors.AccentCoral,
+                    onClick = onOpenSupportUrl,
+                )
+            }
+        }
 
-            SettingsActionRow(
-                icon = Icons.Rounded.Favorite,
-                title = "Support the Developer",
-                subtitle = "Open project page & support options in your browser",
-                trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                statusColor = MikuColors.AccentCoral,
-                onClick = onOpenSupportUrl,
-            )
-
-            SettingsRowDivider()
-
-            SettingsActionRow(
-                icon = Icons.Rounded.Info,
-                title = "About & Credits",
-                subtitle = "v${BuildConfig.VERSION_NAME} • GPL-3.0 • MikuRay design attribution",
-                trailingIcon = Icons.Rounded.ChevronRight,
-                statusColor = MikuColors.Primary,
-                onClick = onOpenAbout,
-            )
+        MikuCard(
+            groupPosition = CardGroupPosition.BOTTOM,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Info,
+                    title = "About & Credits",
+                    subtitle = "v${BuildConfig.VERSION_NAME} • GPL-3.0 • MikuRay design attribution",
+                    showChevronBadge = true,
+                    statusColor = MikuColors.Primary,
+                    onClick = onOpenAbout,
+                )
+            }
         }
     }
 }
@@ -929,6 +1043,8 @@ private fun ExtrasAndSupportCard(
 private fun TrackedAppsBottomSheet(
     apps: List<TrackedAppItem>,
     isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
     onRequestClearHistory: (TrackedAppItem) -> Unit,
@@ -970,7 +1086,7 @@ private fun TrackedAppsBottomSheet(
                 color = MikuColors.OnSurface,
             )
             Text(
-                text = "Turning an app off stops future tracking only — recorded history stays intact unless cleared.",
+                text = "Turning an app off stops future tracking only. Recorded history stays intact unless cleared.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MikuColors.OnSurfaceVariant,
             )
@@ -978,7 +1094,8 @@ private fun TrackedAppsBottomSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search apps or packages") },
+                label = { Text("Search apps") },
+                placeholder = { Text("App name or package") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -1009,6 +1126,37 @@ private fun TrackedAppsBottomSheet(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (errorMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MikuColors.Warning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MikuColors.Warning.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MikuColors.Warning,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRetry) {
+                            Text(
+                                text = "Retry",
+                                color = MikuColors.Primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
 
             if (isLoading && apps.isEmpty()) {
                 Box(
@@ -1387,7 +1535,8 @@ private fun IgnoredEntriesBottomSheet(
                                     onClick = { onRestoreEntry(entry.id) },
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, MikuColors.Primary),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                                 ) {
                                     Text(
                                         text = "Restore",
@@ -1432,6 +1581,7 @@ private fun EditGreetingDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
+                    label = { Text("Greeting name") },
                     placeholder = { Text("master") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1509,7 +1659,7 @@ private fun AboutAndCreditsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Local-first offline music listening tracker and annual Wrapped generator — no accounts, no cloud sync, and no tracking telemetry.",
+                    text = "Local-first offline music listening tracker and annual Wrapped generator, with no accounts, no cloud sync, and no tracking telemetry.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -1554,7 +1704,8 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1611,11 +1762,13 @@ private fun SettingsActionRow(
     onClick: () -> Unit,
     statusText: String? = null,
     trailingIcon: ImageVector? = null,
+    showChevronBadge: Boolean = false,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1655,7 +1808,9 @@ private fun SettingsActionRow(
                 )
             }
         }
-        if (trailingIcon != null) {
+        if (showChevronBadge) {
+            MikuChevronBadge()
+        } else if (trailingIcon != null) {
             Icon(
                 imageVector = trailingIcon,
                 contentDescription = null,
@@ -1664,14 +1819,6 @@ private fun SettingsActionRow(
             )
         }
     }
-}
-
-@Composable
-private fun SettingsRowDivider() {
-    HorizontalDivider(
-        color = MikuColors.SecondaryContainer.copy(alpha = 0.55f),
-        modifier = Modifier.padding(vertical = 10.dp),
-    )
 }
 
 @Composable

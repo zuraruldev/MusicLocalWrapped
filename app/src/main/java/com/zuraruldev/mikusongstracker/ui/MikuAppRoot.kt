@@ -2,6 +2,8 @@ package com.zuraruldev.mikusongstracker.ui
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -14,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
@@ -30,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +52,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zuraruldev.mikusongstracker.di.AppContainer
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
+import com.zuraruldev.mikusongstracker.ui.components.isReducedMotionEnabled
 import com.zuraruldev.mikusongstracker.ui.home.HomeScreen
 import com.zuraruldev.mikusongstracker.ui.home.HomeViewModel
 import com.zuraruldev.mikusongstracker.ui.settings.SettingsScreen
@@ -114,7 +118,7 @@ private data class BottomNavTab(
 
 private val BOTTOM_NAV_TABS = listOf(
     BottomNavTab(Routes.HOME, "Home", Icons.Rounded.Home),
-    BottomNavTab(Routes.WRAPPED, "Wrapped", Icons.Rounded.AutoAwesome),
+    BottomNavTab(Routes.WRAPPED, "Wrapped", Icons.Rounded.AutoStories),
     BottomNavTab(Routes.YEARS, "Years", Icons.Rounded.CalendarMonth),
     BottomNavTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings),
 )
@@ -394,9 +398,16 @@ fun MikuAppRoot(
                     var showPoster by rememberSaveable(year, startOnPoster) {
                         mutableStateOf(startOnPoster)
                     }
+                    val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
                     AnimatedContent(
                         targetState = showPoster,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn() togetherWith fadeOut()
+                            }
+                        },
                         label = "wrapped_story_to_poster",
                     ) { onPoster ->
                         if (onPoster) {
@@ -407,12 +418,14 @@ fun MikuAppRoot(
                                 onReplayStory = { showPoster = false },
                                 onSavePoster = playerViewModel::savePoster,
                                 onSharePoster = playerViewModel::sharePoster,
+                                onRetry = playerViewModel::retryLoad,
                             )
                         } else {
                             WrappedStoryScreen(
                                 uiState = playerUiState,
                                 onClose = { navController.popBackStack() },
                                 onOpenPoster = { showPoster = true },
+                                onRetry = playerViewModel::retryLoad,
                             )
                         }
                     }

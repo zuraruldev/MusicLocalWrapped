@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -47,6 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +72,7 @@ import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
 import java.io.File
 
-private const val COVER_ART_DECODE_PX = 96
+private const val COVER_ART_DECODE_PX = 256
 
 private sealed interface PendingCleanupAction {
     val title: String
@@ -139,6 +145,7 @@ fun RankedListScreen(
         onDeleteArtistPlays = viewModel::deleteArtistPlays,
         onHideAndIgnoreArtist = viewModel::hideAndIgnoreArtist,
         onDeleteAlbumPlays = viewModel::deleteAlbumPlays,
+        onRetry = viewModel::retry,
         modifier = modifier,
     )
 }
@@ -156,6 +163,7 @@ internal fun RankedListScreenContent(
     onDeleteArtistPlays: (String) -> Unit,
     onHideAndIgnoreArtist: (String, String) -> Unit,
     onDeleteAlbumPlays: (String) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pendingAction by remember { mutableStateOf<PendingCleanupAction?>(null) }
@@ -223,19 +231,45 @@ internal fun RankedListScreenContent(
             RankingMode.ALBUMS -> uiState.albums.isEmpty()
         }
 
-        if (isEmpty) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                EmptyRankingStateCard(
-                    mode = uiState.mode,
-                    hasAppFilter = uiState.selectedAppPackage != null,
-                    onClearAppFilter = { onSelectApp(null) },
-                )
+        when {
+            !uiState.isLoaded -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = MikuColors.Primary)
+                }
             }
-        } else {
+
+            uiState.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    StatsErrorStateCard(
+                        title = "Unable to load rankings",
+                        message = uiState.errorMessage,
+                        onRetry = onRetry,
+                    )
+                }
+            }
+
+            isEmpty -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    EmptyRankingStateCard(
+                        mode = uiState.mode,
+                        hasAppFilter = uiState.selectedAppPackage != null,
+                        onClearAppFilter = { onSelectApp(null) },
+                    )
+                }
+            }
+
+            else -> {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -313,6 +347,7 @@ internal fun RankedListScreenContent(
                     }
                 }
             }
+            }
         }
     }
 
@@ -326,7 +361,7 @@ internal fun RankedListScreenContent(
                         onDeleteTrackPlays(action.song.trackKey)
                     }
                     is PendingCleanupAction.HideTrack -> {
-                        val label = "${action.song.title} — ${action.song.artist}"
+                        val label = "${action.song.title} • ${action.song.artist}"
                         onHideAndIgnoreTrack(action.song.trackKey, label)
                     }
                     is PendingCleanupAction.DeleteArtist -> {
@@ -433,30 +468,36 @@ private fun ArtistsAlbumsTogglePill(
     )
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MikuColors.ChipSurface,
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             options.forEach { (targetMode, label) ->
                 val isSelected = mode == targetMode
                 Surface(
                     onClick = { onSelectMode(targetMode) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isSelected) MikuColors.PrimaryContainer else Color.Transparent,
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (isSelected) MikuColors.Primary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = isSelected
+                        },
                 ) {
                     Box(
-                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) MikuColors.OnPrimaryContainer else MikuColors.OnSurfaceVariant,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MikuColors.OnPrimary else MikuColors.OnSurfaceVariant,
                             maxLines = 1,
                         )
                     }
@@ -529,16 +570,21 @@ private fun AppFilterChip(
             width = 1.dp,
             color = if (selected) MikuColors.Primary else MikuColors.SecondaryContainer,
         ),
+        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MikuColors.OnPrimaryContainer else MikuColors.OnSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MikuColors.OnPrimaryContainer else MikuColors.OnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -608,7 +654,7 @@ private fun RankedEntryCard(
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
@@ -716,12 +762,12 @@ private fun RankedCoverArt(
     val context = LocalContext.current
     val imageRequest = remember(artFilePath, context) {
         ImageRequest.Builder(context)
-            .data(artFilePath?.let(::File))
+            .data(artFilePath?.takeIf { it.isNotBlank() }?.let(::File))
             .size(COVER_ART_DECODE_PX)
             .crossfade(false)
-            .placeholder(R.drawable.uwu_icon_miku)
-            .error(R.drawable.uwu_icon_miku)
-            .fallback(R.drawable.uwu_icon_miku)
+            .placeholder(R.drawable.uwu_banner_profile)
+            .error(R.drawable.uwu_banner_profile)
+            .fallback(R.drawable.uwu_banner_profile)
             .build()
     }
     AsyncImage(
@@ -733,6 +779,49 @@ private fun RankedCoverArt(
             .clip(RoundedCornerShape(12.dp))
             .background(MikuColors.ChipSurface),
     )
+}
+
+@Composable
+internal fun StatsErrorStateCard(
+    title: String,
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MikuCard(
+        borderColor = MikuColors.Warning.copy(alpha = 0.65f),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MikuColors.OnSurface,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MikuColors.OnSurfaceVariant,
+            )
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MikuColors.Primary,
+                    contentColor = MikuColors.OnPrimary,
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+            ) {
+                Text(
+                    text = "Retry",
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
 }
 
 @Composable

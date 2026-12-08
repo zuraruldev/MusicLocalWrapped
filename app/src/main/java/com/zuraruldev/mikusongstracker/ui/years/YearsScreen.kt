@@ -8,16 +8,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.LockClock
@@ -41,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zuraruldev.mikusongstracker.ui.components.CardGroupPosition
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
@@ -76,6 +78,7 @@ fun YearsScreen(
         uiState = uiState,
         onBrowseYear = onBrowseYear,
         onOpenWrapped = onOpenWrapped,
+        onRetry = viewModel::retry,
         modifier = modifier,
     )
 }
@@ -85,6 +88,7 @@ internal fun YearsScreenContent(
     uiState: YearsUiState,
     onBrowseYear: (Int) -> Unit,
     onOpenWrapped: (Int) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -121,6 +125,49 @@ internal fun YearsScreenContent(
                 }
             }
 
+            uiState.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    MikuCard(
+                        borderColor = MikuColors.Warning.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Unable to load yearly archives",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MikuColors.OnSurface,
+                            )
+                            Text(
+                                text = uiState.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MikuColors.OnSurfaceVariant,
+                            )
+                            Button(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MikuColors.Primary,
+                                    contentColor = MikuColors.OnPrimary,
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             uiState.years.isEmpty() -> {
                 Box(
                     modifier = Modifier
@@ -135,15 +182,22 @@ internal fun YearsScreenContent(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(
+                    itemsIndexed(
                         items = uiState.years,
-                        key = { item -> "year:${item.year}" },
-                    ) { item ->
+                        key = { _, item -> "year:${item.year}" },
+                    ) { index, item ->
+                        val position = when {
+                            uiState.years.size == 1 -> CardGroupPosition.SINGLE
+                            index == 0 -> CardGroupPosition.TOP
+                            index == uiState.years.lastIndex -> CardGroupPosition.BOTTOM
+                            else -> CardGroupPosition.MIDDLE
+                        }
                         YearArchiveCard(
                             item = item,
                             currentYear = uiState.currentYear,
+                            groupPosition = position,
                             onBrowseYear = { onBrowseYear(item.year) },
                             onOpenWrapped = { onOpenWrapped(item.year) },
                         )
@@ -158,6 +212,7 @@ internal fun YearsScreenContent(
 private fun YearArchiveCard(
     item: YearArchiveItem,
     currentYear: Int,
+    groupPosition: CardGroupPosition,
     onBrowseYear: () -> Unit,
     onOpenWrapped: () -> Unit,
 ) {
@@ -170,6 +225,7 @@ private fun YearArchiveCard(
 
     MikuCard(
         borderColor = if (item.isCurrentYear) MikuColors.BrandTeal else null,
+        groupPosition = groupPosition,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -238,7 +294,8 @@ private fun YearArchiveCard(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MikuColors.CardElevated,
+                color = MikuColors.ChipSurface,
+                border = BorderStroke(1.dp, MikuColors.Outline.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -252,7 +309,7 @@ private fun YearArchiveCard(
                         color = MikuColors.Primary,
                     )
                     if (!item.topSongTitle.isNullOrBlank()) {
-                        val artistSuffix = item.topSongArtist?.let { " — $it" }.orEmpty()
+                        val artistSuffix = item.topSongArtist?.let { " • $it" }.orEmpty()
                         Text(
                             text = "${item.topSongTitle}$artistSuffix",
                             style = MaterialTheme.typography.bodyMedium,
@@ -282,7 +339,9 @@ private fun YearArchiveCard(
                         contentColor = MikuColors.OnPrimary,
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.BarChart,
@@ -318,11 +377,13 @@ private fun YearArchiveCard(
                             MikuColors.SecondaryContainer.copy(alpha = 0.6f)
                         },
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = if (item.isWrappedUnlocked) {
-                            Icons.Rounded.AutoAwesome
+                            Icons.Rounded.AutoStories
                         } else {
                             Icons.Rounded.LockClock
                         },

@@ -15,13 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,7 +36,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zuraruldev.mikusongstracker.data.db.AppBreakdownRow
+import com.zuraruldev.mikusongstracker.ui.components.CardGroupPosition
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
+import com.zuraruldev.mikusongstracker.ui.components.MikuChevronBadge
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
 import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
@@ -70,6 +71,7 @@ fun AppBreakdownScreen(
         onBack = onBack,
         onSelectPeriod = viewModel::selectPeriod,
         onOpenAppSongs = onOpenAppSongs,
+        onRetry = viewModel::retry,
         modifier = modifier,
     )
 }
@@ -80,6 +82,7 @@ internal fun AppBreakdownScreenContent(
     onBack: () -> Unit,
     onSelectPeriod: (TimePeriod) -> Unit,
     onOpenAppSongs: (year: Int, period: TimePeriod, appPackage: String) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val apps = uiState.appBreakdown
@@ -107,41 +110,75 @@ internal fun AppBreakdownScreenContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (apps.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-            ) {
-                EmptyAppBreakdownCard()
+        when {
+            !uiState.isLoaded -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = MikuColors.Primary)
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "app_breakdown_summary") {
-                    CombinedAppSummaryCard(
-                        apps = apps,
-                        totalPlays = totalPlays,
-                        totalDurationMs = totalDurationMs,
+
+            uiState.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    StatsErrorStateCard(
+                        title = "Unable to load music app breakdown",
+                        message = uiState.errorMessage,
+                        onRetry = onRetry,
                     )
                 }
+            }
 
-                itemsIndexed(
-                    items = apps,
-                    key = { _, app -> "app:${app.sourcePackage}" },
-                ) { index, row ->
-                    val accentColor = appSegmentColor(index)
-                    AppBreakdownCard(
-                        row = row,
-                        totalPlays = totalPlays,
-                        accentColor = accentColor,
-                        onClick = {
-                            onOpenAppSongs(uiState.year, uiState.period, row.sourcePackage)
-                        },
-                    )
+            apps.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    EmptyAppBreakdownCard()
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "app_breakdown_summary") {
+                        CombinedAppSummaryCard(
+                            apps = apps,
+                            totalPlays = totalPlays,
+                            totalDurationMs = totalDurationMs,
+                        )
+                    }
+
+                    item(key = "app_breakdown_group") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            apps.forEachIndexed { index, row ->
+                                val position = when {
+                                    apps.size == 1 -> CardGroupPosition.SINGLE
+                                    index == 0 -> CardGroupPosition.TOP
+                                    index == apps.lastIndex -> CardGroupPosition.BOTTOM
+                                    else -> CardGroupPosition.MIDDLE
+                                }
+                                AppBreakdownCard(
+                                    row = row,
+                                    totalPlays = totalPlays,
+                                    accentColor = appSegmentColor(index),
+                                    groupPosition = position,
+                                    onClick = {
+                                        onOpenAppSongs(uiState.year, uiState.period, row.sourcePackage)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -250,6 +287,7 @@ private fun AppBreakdownCard(
     row: AppBreakdownRow,
     totalPlays: Int,
     accentColor: Color,
+    groupPosition: CardGroupPosition,
     onClick: () -> Unit,
 ) {
     val songWord = if (row.playCount == 1) "song" else "songs"
@@ -257,6 +295,7 @@ private fun AppBreakdownCard(
 
     MikuCard(
         onClick = onClick,
+        groupPosition = groupPosition,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -314,12 +353,7 @@ private fun AppBreakdownCard(
 
             Spacer(modifier = Modifier.width(2.dp))
 
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "Open Top Songs for ${row.sourceAppName}",
-                tint = MikuColors.OnSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+            MikuChevronBadge()
         }
     }
 }

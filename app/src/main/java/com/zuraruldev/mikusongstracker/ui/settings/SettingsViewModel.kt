@@ -99,12 +99,13 @@ sealed interface SettingsUiEvent {
  */
 data class SettingsUiState(
     val prefs: UserPrefs = UserPrefs(),
-    val currentYear: Int = LocalDate.now().year,
+    val currentYear: Int = LocalDate.now(ZoneId.systemDefault()).year,
     val trackingHealth: TrackingHealth = TrackingHealth.PERMISSION_MISSING,
     val permissions: SettingsPermissionState = SettingsPermissionState(),
     val trackedApps: List<TrackedAppItem> = emptyList(),
     val ignoredEntries: List<IgnoredEntryEntity> = emptyList(),
     val isLoadingInstalledApps: Boolean = false,
+    val installedAppsError: String? = null,
     val backupState: BackupProgressState = BackupProgressState(),
 )
 
@@ -132,6 +133,7 @@ class SettingsViewModel(
     private val todayFlow = MutableStateFlow(initialToday)
     private val installedAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val isLoadingAppsFlow = MutableStateFlow(false)
+    private val installedAppsErrorFlow = MutableStateFlow<String?>(null)
     private val backupStateFlow = MutableStateFlow(BackupProgressState())
 
     private val eventChannel = Channel<SettingsUiEvent>(Channel.BUFFERED)
@@ -149,18 +151,26 @@ class SettingsViewModel(
         Triple(trackedEntities, breakdownRows, ignoredEntries)
     }
 
+    private val appDiscoveryFlow = combine(
+        installedAppsFlow,
+        isLoadingAppsFlow,
+        installedAppsErrorFlow,
+    ) { installedApps, isLoadingApps, installedAppsError ->
+        Triple(installedApps, isLoadingApps, installedAppsError)
+    }
+
     private val localControlFlows = combine(
         permissionsFlow,
         todayFlow,
-        installedAppsFlow,
-        isLoadingAppsFlow,
+        appDiscoveryFlow,
         backupStateFlow,
-    ) { permissions, today, installedApps, isLoadingApps, backupState ->
+    ) { permissions, today, (installedApps, isLoadingApps, installedAppsError), backupState ->
         LocalControlSnapshot(
             permissions = permissions,
             today = today,
             installedApps = installedApps,
             isLoadingApps = isLoadingApps,
+            installedAppsError = installedAppsError,
             backupState = backupState,
         )
     }
@@ -190,6 +200,7 @@ class SettingsViewModel(
             trackedApps = mergedApps,
             ignoredEntries = ignoredEntries,
             isLoadingInstalledApps = controls.isLoadingApps,
+            installedAppsError = controls.installedAppsError,
             backupState = controls.backupState,
         )
     }.stateIn(
@@ -219,16 +230,18 @@ class SettingsViewModel(
     fun refreshInstalledApps() {
         if (isLoadingAppsFlow.value) return
         isLoadingAppsFlow.value = true
+        installedAppsErrorFlow.value = null
         viewModelScope.launch {
             try {
                 val loaded = withContext(ioDispatcher) {
                     installedAppsProvider()
                 }
                 installedAppsFlow.value = loaded
+                installedAppsErrorFlow.value = null
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Keep previously discovered launcher apps if PackageManager query fails.
+            } catch (e: Throwable) {
+                installedAppsErrorFlow.value = e.message ?: "Unable to read installed apps"
             } finally {
                 isLoadingAppsFlow.value = false
             }
@@ -271,6 +284,12 @@ class SettingsViewModel(
     fun setGreetingName(name: String) {
         viewModelScope.launch {
             appPreferences.setGreetingName(name)
+        }
+    }
+
+    fun setBannerParticlesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appPreferences.setBannerParticlesEnabled(enabled)
         }
     }
 
@@ -403,6 +422,7 @@ class SettingsViewModel(
         val today: LocalDate,
         val installedApps: List<InstalledAppInfo>,
         val isLoadingApps: Boolean,
+        val installedAppsError: String?,
         val backupState: BackupProgressState,
     )
 

@@ -28,6 +28,7 @@ data class UserPrefs(
     val disconnectWarningEnabled: Boolean = true,
     val persistentNotificationEnabled: Boolean = false,
     val previewWrappedEarly: Boolean = false,
+    val bannerParticlesEnabled: Boolean = true,
     val greetingName: String = "master",
     val supportUrl: String = "https://github.com/zuraruldev/MusicLocalWrapped",
 )
@@ -63,6 +64,8 @@ class AppPreferences internal constructor(
                 persistentNotificationEnabled = prefs[KEY_PERSISTENT_NOTIFICATION_ENABLED]
                     ?: defaults.persistentNotificationEnabled,
                 previewWrappedEarly = prefs[KEY_PREVIEW_WRAPPED_EARLY] ?: defaults.previewWrappedEarly,
+                bannerParticlesEnabled = prefs[KEY_BANNER_PARTICLES_ENABLED]
+                    ?: defaults.bannerParticlesEnabled,
                 greetingName = prefs[KEY_GREETING_NAME]?.takeIf { it.isNotBlank() } ?: defaults.greetingName,
                 supportUrl = prefs[KEY_SUPPORT_URL]?.takeIf { it.isNotBlank() } ?: defaults.supportUrl,
             )
@@ -90,6 +93,10 @@ class AppPreferences internal constructor(
         dataStore.edit { it[KEY_PREVIEW_WRAPPED_EARLY] = enabled }
     }
 
+    suspend fun setBannerParticlesEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_BANNER_PARTICLES_ENABLED] = enabled }
+    }
+
     suspend fun setGreetingName(name: String) {
         val cleaned = name.trim().ifEmpty { UserPrefs().greetingName }
         dataStore.edit { it[KEY_GREETING_NAME] = cleaned }
@@ -108,6 +115,7 @@ class AppPreferences internal constructor(
             store[KEY_DISCONNECT_WARNING_ENABLED] = prefs.disconnectWarningEnabled
             store[KEY_PERSISTENT_NOTIFICATION_ENABLED] = prefs.persistentNotificationEnabled
             store[KEY_PREVIEW_WRAPPED_EARLY] = prefs.previewWrappedEarly
+            store[KEY_BANNER_PARTICLES_ENABLED] = prefs.bannerParticlesEnabled
             store[KEY_GREETING_NAME] = prefs.greetingName.trim().ifEmpty { defaults.greetingName }
             store[KEY_SUPPORT_URL] = prefs.supportUrl.trim().ifEmpty { defaults.supportUrl }
         }
@@ -126,6 +134,7 @@ class AppPreferences internal constructor(
         val KEY_DISCONNECT_WARNING_ENABLED = booleanPreferencesKey("disconnect_warning_enabled")
         val KEY_PERSISTENT_NOTIFICATION_ENABLED = booleanPreferencesKey("persistent_notification_enabled")
         val KEY_PREVIEW_WRAPPED_EARLY = booleanPreferencesKey("preview_wrapped_early")
+        val KEY_BANNER_PARTICLES_ENABLED = booleanPreferencesKey("banner_particles_enabled")
         val KEY_GREETING_NAME = stringPreferencesKey("greeting_name")
         val KEY_SUPPORT_URL = stringPreferencesKey("support_url")
 

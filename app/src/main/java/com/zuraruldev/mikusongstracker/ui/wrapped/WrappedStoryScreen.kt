@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -46,10 +49,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +64,7 @@ import com.zuraruldev.mikusongstracker.R
 import com.zuraruldev.mikusongstracker.data.wrapped.WrappedData
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
+import com.zuraruldev.mikusongstracker.ui.components.isReducedMotionEnabled
 import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
 import com.zuraruldev.mikusongstracker.ui.stats.appSegmentColor
 import com.zuraruldev.mikusongstracker.ui.stats.formatSharePercent
@@ -68,8 +73,8 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 private const val STORY_SLIDE_COUNT = 5
-private const val HERO_ART_DECODE_PX = 512
-private const val LIST_ART_DECODE_PX = 128
+private const val HERO_ART_DECODE_PX = 1024
+private const val LIST_ART_DECODE_PX = 256
 
 /**
  * Full-screen 5-slide interactive Wrapped story player featuring segmented top progress bars,
@@ -81,12 +86,25 @@ fun WrappedStoryScreen(
     uiState: WrappedUiState,
     onClose: () -> Unit,
     onOpenPoster: () -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
     val data = uiState.activeWrappedData
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { STORY_SLIDE_COUNT + 1 })
     val coroutineScope = rememberCoroutineScope()
     val currentOpenPoster by rememberUpdatedState(onOpenPoster)
+
+    fun navigateToSlide(targetPage: Int) {
+        coroutineScope.launch {
+            if (reducedMotion) {
+                pagerState.scrollToPage(targetPage)
+            } else {
+                pagerState.animateScrollToPage(targetPage)
+            }
+        }
+    }
 
     // Swiping past Slide 5 lands on the trailing sentinel page and transitions to the Poster.
     LaunchedEffect(pagerState.currentPage, data) {
@@ -100,15 +118,7 @@ fun WrappedStoryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MikuColors.PrimaryContainer.copy(alpha = 0.42f),
-                        MikuColors.Background,
-                        MikuColors.Background,
-                    ),
-                ),
-            ),
+            .background(MikuColors.Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             StoryTopChrome(
@@ -140,7 +150,7 @@ fun WrappedStoryScreen(
                         MikuCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
                                     text = "Unable to load ${uiState.activeYear} Wrapped",
@@ -148,10 +158,25 @@ fun WrappedStoryScreen(
                                     color = MikuColors.OnSurface,
                                 )
                                 Text(
-                                    text = "Please go back and try opening this year again.",
+                                    text = uiState.wrappedError
+                                        ?: "Please try again or go back to reopen this year.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MikuColors.OnSurfaceVariant,
                                 )
+                                Button(
+                                    onClick = onRetry,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MikuColors.Primary,
+                                        contentColor = MikuColors.OnPrimary,
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -162,19 +187,15 @@ fun WrappedStoryScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .pointerInput(pagerState) {
+                            .pointerInput(pagerState, reducedMotion) {
                                 detectTapGestures { offset ->
                                     if (offset.x < size.width * 0.35f) {
                                         if (pagerState.currentPage > 0) {
-                                            coroutineScope.launch {
-                                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                                            }
+                                            navigateToSlide(pagerState.currentPage - 1)
                                         }
                                     } else {
                                         if (pagerState.currentPage < STORY_SLIDE_COUNT - 1) {
-                                            coroutineScope.launch {
-                                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                                            }
+                                            navigateToSlide(pagerState.currentPage + 1)
                                         } else {
                                             currentOpenPoster()
                                         }
@@ -204,19 +225,65 @@ fun WrappedStoryScreen(
                         }
                     }
 
-                    Text(
-                        text = if (activeSlideIndex < STORY_SLIDE_COUNT - 1) {
-                            "Tap right or swipe to continue"
-                        } else {
-                            "Swipe or tap to reveal your poster"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MikuColors.Outline,
-                        textAlign = TextAlign.Center,
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp, top = 4.dp),
-                    )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (activeSlideIndex > 0) {
+                                    navigateToSlide(activeSlideIndex - 1)
+                                }
+                            },
+                            enabled = activeSlideIndex > 0,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronLeft,
+                                contentDescription = "Previous slide",
+                                tint = if (activeSlideIndex > 0) {
+                                    MikuColors.OnSurface
+                                } else {
+                                    MikuColors.Outline.copy(alpha = 0.4f)
+                                },
+                            )
+                        }
+
+                        Text(
+                            text = if (activeSlideIndex < STORY_SLIDE_COUNT - 1) {
+                                "Tap right or swipe to continue"
+                            } else {
+                                "Swipe or tap to reveal your poster"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MikuColors.OnSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        IconButton(
+                            onClick = {
+                                if (activeSlideIndex < STORY_SLIDE_COUNT - 1) {
+                                    navigateToSlide(activeSlideIndex + 1)
+                                } else {
+                                    currentOpenPoster()
+                                }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = if (activeSlideIndex < STORY_SLIDE_COUNT - 1) {
+                                    "Next slide"
+                                } else {
+                                    "Open Wrapped Poster"
+                                },
+                                tint = MikuColors.Primary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -239,7 +306,11 @@ private fun StoryTopChrome(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = "Slide ${currentSlide + 1} of $totalSlides"
+                },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (index in 0 until totalSlides) {
@@ -306,24 +377,16 @@ private fun SlideYearInMusic(data: WrappedData) {
                 size = 44.dp,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
+                    imageVector = Icons.Rounded.AutoStories,
                     contentDescription = null,
                     modifier = Modifier.size(22.dp),
                 )
             }
-            Column {
-                Text(
-                    text = "SLIDE 1",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MikuColors.Primary,
-                )
-                Text(
-                    text = "Your Year in Music",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MikuColors.OnSurface,
-                )
-            }
+            Text(
+                text = "Your Year in Music",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MikuColors.OnSurface,
+            )
         }
 
         MikuCard(
@@ -335,8 +398,8 @@ private fun SlideYearInMusic(data: WrappedData) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "TOTAL LISTENING TIME",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Total Listening Time",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MikuColors.Primary,
                 )
@@ -419,22 +482,12 @@ private fun SlideTopSong(data: WrappedData) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(
+        Text(
+            text = "Your #1 Song",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MikuColors.OnSurface,
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = "SLIDE 2",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MikuColors.Primary,
-            )
-            Text(
-                text = "Your #1 Song",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MikuColors.OnSurface,
-            )
-        }
+        )
 
         if (topSong == null) {
             MikuCard(modifier = Modifier.fillMaxWidth()) {
@@ -560,19 +613,11 @@ private fun SlideTopFiveSongs(data: WrappedData) {
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "SLIDE 3",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MikuColors.Primary,
-            )
-            Text(
-                text = "Your Top 5 Songs",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MikuColors.OnSurface,
-            )
-        }
+        Text(
+            text = "Your Top 5 Songs",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MikuColors.OnSurface,
+        )
 
         val songs = data.topFiveSongs.take(5)
         if (songs.isEmpty()) {
@@ -698,19 +743,11 @@ private fun SlideTopArtistAndAlbum(data: WrappedData) {
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "SLIDE 4",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MikuColors.Primary,
-            )
-            Text(
-                text = "Your Top Artist & Album",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MikuColors.OnSurface,
-            )
-        }
+        Text(
+            text = "Your Top Artist & Album",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MikuColors.OnSurface,
+        )
 
         // #1 Artist card
         MikuCard(
@@ -747,8 +784,8 @@ private fun SlideTopArtistAndAlbum(data: WrappedData) {
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "#1 ARTIST",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "#1 Artist",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MikuColors.Primary,
                         )
@@ -815,8 +852,8 @@ private fun SlideTopArtistAndAlbum(data: WrappedData) {
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "#1 ALBUM",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "#1 Album",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MikuColors.BrandTeal,
                         )
@@ -878,19 +915,11 @@ private fun SlideWhereYouListened(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "SLIDE 5",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MikuColors.Primary,
-            )
-            Text(
-                text = "Where You Listened",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MikuColors.OnSurface,
-            )
-        }
+        Text(
+            text = "Where You Listened",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MikuColors.OnSurface,
+        )
 
         if (apps.isEmpty() || totalPlays <= 0) {
             MikuCard(modifier = Modifier.fillMaxWidth()) {
@@ -1011,12 +1040,12 @@ private fun WrappedCoverArtImage(
     val context = LocalContext.current
     val imageRequest = remember(artFilePath, decodePx, context) {
         ImageRequest.Builder(context)
-            .data(artFilePath?.let(::File))
+            .data(artFilePath?.takeIf { it.isNotBlank() }?.let(::File))
             .size(decodePx)
             .crossfade(false)
-            .placeholder(R.drawable.uwu_icon_miku)
-            .error(R.drawable.uwu_icon_miku)
-            .fallback(R.drawable.uwu_icon_miku)
+            .placeholder(R.drawable.uwu_banner_profile)
+            .error(R.drawable.uwu_banner_profile)
+            .fallback(R.drawable.uwu_banner_profile)
             .build()
     }
     AsyncImage(

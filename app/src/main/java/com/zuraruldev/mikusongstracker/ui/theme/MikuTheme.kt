@@ -141,3 +141,22 @@ fun timeGreetingForHour(hourOfDay: Int): String {
         else -> "Late-night listening?"
     }
 }
+
+/**
+ * MikuRay-inspired playful banner taglines rotated on app launch.
+ */
+val MikuBannerTaglines: List<String> = listOf(
+    "Beautiful day for a song!",
+    "Focus! Ready, go!",
+    "Miku-Miku ni shite ageru!",
+    "Let's do our best! 39!",
+    "Welcome back, Master!",
+    "Let the music in..!",
+    "Reach the highest note!",
+    "Writing lyrics for me?",
+)
+
+fun mikuBannerTagline(index: Int): String {
+    val safeIdx = ((index % MikuBannerTaglines.size) + MikuBannerTaglines.size) % MikuBannerTaglines.size
+    return MikuBannerTaglines[safeIdx]
+}

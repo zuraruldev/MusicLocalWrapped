@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,17 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,10 +36,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +54,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zuraruldev.mikusongstracker.R
 import com.zuraruldev.mikusongstracker.data.db.YearOverviewRow
+import com.zuraruldev.mikusongstracker.ui.components.CardGroupPosition
+import com.zuraruldev.mikusongstracker.ui.components.Cookie9Avatar
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
 import com.zuraruldev.mikusongstracker.ui.components.MikuSectionHeader
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
@@ -84,6 +90,7 @@ fun WrappedTabScreen(
     WrappedTabScreenContent(
         uiState = uiState,
         onOpenWrapped = onOpenWrapped,
+        onRetry = viewModel::retryLoad,
         modifier = modifier,
     )
 }
@@ -92,6 +99,7 @@ fun WrappedTabScreen(
 internal fun WrappedTabScreenContent(
     uiState: WrappedUiState,
     onOpenWrapped: (year: Int, startOnPoster: Boolean) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -118,80 +126,143 @@ internal fun WrappedTabScreenContent(
             )
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item(key = "current_year_wrapped") {
-                if (uiState.isCurrentYearUnlocked) {
-                    CurrentYearUnlockedCard(
-                        year = uiState.currentYear,
-                        isPreviewEarly = uiState.isPreviewEarly,
-                        overview = uiState.currentYearOverview,
-                        onPlayStory = { onOpenWrapped(uiState.currentYear, false) },
-                        onViewPoster = { onOpenWrapped(uiState.currentYear, true) },
-                    )
-                } else {
-                    CurrentYearCountdownCard(
-                        year = uiState.currentYear,
-                        daysUntilUnlock = uiState.daysUntilCurrentUnlock,
-                        overview = uiState.currentYearOverview,
-                    )
+        when {
+            !uiState.hasResolvedLockState -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = MikuColors.Primary)
                 }
             }
 
-            item(key = "past_years_header") {
-                Spacer(modifier = Modifier.height(2.dp))
-                MikuSectionHeader(
-                    icon = Icons.Rounded.History,
-                    title = "Past Years' Wrapped",
-                )
-            }
-
-            if (uiState.pastYears.isEmpty()) {
-                item(key = "past_years_empty") {
-                    MikuCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+            uiState.tabError != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    MikuCard(
+                        borderColor = MikuColors.Warning.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            ScallopedBadge(
-                                containerColor = MikuColors.PrimaryContainer,
-                                contentColor = MikuColors.OnPrimaryContainer,
+                            Text(
+                                text = "Unable to load Wrapped archive",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MikuColors.OnSurface,
+                            )
+                            Text(
+                                text = uiState.tabError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MikuColors.OnSurfaceVariant,
+                            )
+                            Button(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MikuColors.Primary,
+                                    contentColor = MikuColors.OnPrimary,
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = "No archived years yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MikuColors.OnSurface,
-                                )
-                                Text(
-                                    text = "When January 1 arrives, ${uiState.currentYear} stays archived here so you can replay its Wrapped anytime.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MikuColors.OnSurfaceVariant,
+                                    text = "Retry",
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
                     }
                 }
-            } else {
-                items(
-                    items = uiState.pastYears,
-                    key = { row -> "past_wrapped:${row.year}" },
-                ) { row ->
-                    PastYearWrappedCard(
-                        overview = row,
-                        onPlayStory = { onOpenWrapped(row.year, false) },
-                        onViewPoster = { onOpenWrapped(row.year, true) },
+            }
+
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "current_year_wrapped") {
+                    if (uiState.isCurrentYearUnlocked) {
+                        CurrentYearUnlockedCard(
+                            year = uiState.currentYear,
+                            isPreviewEarly = uiState.isPreviewEarly,
+                            overview = uiState.currentYearOverview,
+                            onPlayStory = { onOpenWrapped(uiState.currentYear, false) },
+                            onViewPoster = { onOpenWrapped(uiState.currentYear, true) },
+                        )
+                    } else {
+                        CurrentYearCountdownCard(
+                            year = uiState.currentYear,
+                            daysUntilUnlock = uiState.daysUntilCurrentUnlock,
+                            overview = uiState.currentYearOverview,
+                        )
+                    }
+                }
+
+                item(key = "past_years_header") {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    MikuSectionHeader(
+                        icon = Icons.Rounded.History,
+                        title = "Past Years' Wrapped",
                     )
+                }
+
+                if (uiState.pastYears.isEmpty()) {
+                    item(key = "past_years_empty") {
+                        MikuCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                ScallopedBadge(
+                                    containerColor = MikuColors.PrimaryContainer,
+                                    contentColor = MikuColors.OnPrimaryContainer,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LibraryMusic,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "No archived years yet",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MikuColors.OnSurface,
+                                    )
+                                    Text(
+                                        text = "When January 1 arrives, ${uiState.currentYear} stays archived here so you can replay its Wrapped anytime.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MikuColors.OnSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "past_years_group") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            uiState.pastYears.forEachIndexed { index, row ->
+                                val position = when {
+                                    uiState.pastYears.size == 1 -> CardGroupPosition.SINGLE
+                                    index == 0 -> CardGroupPosition.TOP
+                                    index == uiState.pastYears.lastIndex -> CardGroupPosition.BOTTOM
+                                    else -> CardGroupPosition.MIDDLE
+                                }
+                                PastYearWrappedCard(
+                                    overview = row,
+                                    groupPosition = position,
+                                    onPlayStory = { onOpenWrapped(row.year, false) },
+                                    onViewPoster = { onOpenWrapped(row.year, true) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -211,6 +282,14 @@ private fun CurrentYearCountdownCard(
         "Opens Dec 15"
     }
 
+    val textShadow = remember {
+        Shadow(
+            color = Color(0xCC000000),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 6f,
+        )
+    }
+
     MikuCard(
         borderColor = MikuColors.SecondaryContainer,
         modifier = Modifier.fillMaxWidth(),
@@ -218,7 +297,9 @@ private fun CurrentYearCountdownCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(144.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                .height(144.dp)
+                .clip(RoundedCornerShape(19.dp)),
         ) {
             Image(
                 painter = painterResource(id = R.drawable.uwu_banner_home),
@@ -226,47 +307,32 @@ private fun CurrentYearCountdownCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Flat uniform MikuRay tint (zero black fade-in gradient).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MikuColors.Background.copy(alpha = 0.25f),
-                                MikuColors.Card.copy(alpha = 0.94f),
-                            ),
-                        ),
-                    ),
+                    .background(MikuColors.Card.copy(alpha = 0.30f)),
             )
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    modifier = Modifier.size(52.dp),
-                    shape = CircleShape,
-                    color = MikuColors.PrimaryContainer,
-                    border = BorderStroke(2.dp, MikuColors.Primary),
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.uwu_icon_miku),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape),
-                    )
-                }
+                Cookie9Avatar(
+                    drawableRes = R.drawable.uwu_banner_profile,
+                    size = 54.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "$year Wrapped",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MikuColors.OnSurface,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            shadow = textShadow,
+                        ),
+                        color = Color.White,
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -275,14 +341,16 @@ private fun CurrentYearCountdownCard(
                         Icon(
                             imageVector = Icons.Rounded.LockClock,
                             contentDescription = null,
-                            tint = MikuColors.Primary,
+                            tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = countdownLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MikuColors.Primary,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                shadow = textShadow,
+                            ),
+                            color = Color.White.copy(alpha = 0.95f),
                         )
                     }
                 }
@@ -297,7 +365,8 @@ private fun CurrentYearCountdownCard(
                 val songWord = if (overview.totalSongs == 1) "song" else "songs"
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MikuColors.CardElevated,
+                    color = MikuColors.ChipSurface,
+                    border = BorderStroke(1.dp, MikuColors.Outline.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -325,6 +394,14 @@ private fun CurrentYearUnlockedCard(
     onPlayStory: () -> Unit,
     onViewPoster: () -> Unit,
 ) {
+    val textShadow = remember {
+        Shadow(
+            color = Color(0xCC000000),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 6f,
+        )
+    }
+
     MikuCard(
         borderColor = MikuColors.BrandTeal,
         modifier = Modifier.fillMaxWidth(),
@@ -332,7 +409,9 @@ private fun CurrentYearUnlockedCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(144.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                .height(144.dp)
+                .clip(RoundedCornerShape(19.dp)),
         ) {
             Image(
                 painter = painterResource(id = R.drawable.uwu_banner_home),
@@ -340,23 +419,17 @@ private fun CurrentYearUnlockedCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Flat uniform MikuRay tint (zero black fade-in gradient).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MikuColors.Background.copy(alpha = 0.2f),
-                                MikuColors.Card.copy(alpha = 0.94f),
-                            ),
-                        ),
-                    ),
+                    .background(MikuColors.Card.copy(alpha = 0.30f)),
             )
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -366,7 +439,7 @@ private fun CurrentYearUnlockedCard(
                     size = 48.dp,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.AutoStories,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp),
                     )
@@ -374,9 +447,11 @@ private fun CurrentYearUnlockedCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "$year Wrapped",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MikuColors.OnSurface,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            shadow = textShadow,
+                        ),
+                        color = Color.White,
                     )
                     Text(
                         text = if (isPreviewEarly) {
@@ -384,8 +459,11 @@ private fun CurrentYearUnlockedCard(
                         } else {
                             "Your year in music is ready!"
                         },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MikuColors.Primary,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = textShadow,
+                        ),
+                        color = Color.White.copy(alpha = 0.95f),
                     )
                 }
             }
@@ -407,7 +485,7 @@ private fun CurrentYearUnlockedCard(
                 )
             } else {
                 Text(
-                    text = "No plays recorded for $year yet — listen to music to populate your story slides and poster.",
+                    text = "No plays recorded for $year yet. Listen to music to populate your story slides and poster.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MikuColors.OnSurfaceVariant,
                 )
@@ -424,7 +502,9 @@ private fun CurrentYearUnlockedCard(
                         contentColor = MikuColors.OnPrimary,
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -444,6 +524,7 @@ private fun CurrentYearUnlockedCard(
                     onClick = onViewPoster,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, MikuColors.BrandTeal),
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Image,
@@ -467,12 +548,16 @@ private fun CurrentYearUnlockedCard(
 @Composable
 private fun PastYearWrappedCard(
     overview: YearOverviewRow,
+    groupPosition: CardGroupPosition,
     onPlayStory: () -> Unit,
     onViewPoster: () -> Unit,
 ) {
     val songWord = if (overview.totalSongs == 1) "song" else "songs"
 
-    MikuCard(modifier = Modifier.fillMaxWidth()) {
+    MikuCard(
+        groupPosition = groupPosition,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -509,7 +594,7 @@ private fun PastYearWrappedCard(
                         color = MikuColors.OnSurfaceVariant,
                     )
                     if (!overview.topSongTitle.isNullOrBlank()) {
-                        val artistSuffix = overview.topSongArtist?.let { " — $it" }.orEmpty()
+                        val artistSuffix = overview.topSongArtist?.let { " • $it" }.orEmpty()
                         Text(
                             text = "#1: ${overview.topSongTitle}$artistSuffix",
                             style = MaterialTheme.typography.labelMedium,
@@ -532,7 +617,9 @@ private fun PastYearWrappedCard(
                         contentColor = MikuColors.OnPrimaryContainer,
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -551,7 +638,9 @@ private fun PastYearWrappedCard(
                     onClick = onViewPoster,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, MikuColors.SecondaryContainer),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Image,

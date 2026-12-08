@@ -89,8 +89,10 @@ class CoverArtRepositoryTest {
 
         val decoded = BitmapFactory.decodeFile(savedPath)
         assertNotNull(decoded)
-        assertTrue("Expected width <= 480, was ${decoded.width}", decoded.width <= 480)
-        assertTrue("Expected height <= 480, was ${decoded.height}", decoded.height <= 480)
+        assertTrue("Expected width <= 1024, was ${decoded.width}", decoded.width <= 1024)
+        assertTrue("Expected height <= 1024, was ${decoded.height}", decoded.height <= 1024)
+        assertEquals(1024, decoded.width)
+        assertEquals(1024, decoded.height)
 
         val trackCache = statsDao.getArtCache(trackKey)
         val albumCache = statsDao.getArtCache(albumKey)
@@ -216,8 +218,8 @@ class CoverArtRepositoryTest {
         assertTrue(savedFile.exists())
         val decoded = BitmapFactory.decodeFile(savedPath)
         assertNotNull(decoded)
-        assertEquals(480, decoded.width)
-        assertEquals(360, decoded.height)
+        assertEquals(960, decoded.width)
+        assertEquals(720, decoded.height)
         assertEquals(savedPath, statsDao.getArtCache(trackKey)?.filePath)
         assertEquals(savedPath, statsDao.getArtCache(albumKey)?.filePath)
     }
@@ -300,17 +302,17 @@ class CoverArtRepositoryTest {
                 albumKey = null,
                 inlineBitmap = null,
                 notificationLargeIcon = notifIcon,
-                artUri = "https://example.com/should-not-fetch.jpg",
+                artUri = "https://example.com/offline-unavailable.jpg",
                 title = "Melt",
                 artist = "ryo",
             ),
         )
 
         assertNotNull(savedPath)
-        assertTrue(remoteFetcher.calls.isEmpty())
+        assertEquals(listOf("https://example.com/offline-unavailable.jpg"), remoteFetcher.calls)
         val decoded = BitmapFactory.decodeFile(savedPath)
-        assertEquals(480, decoded.width)
-        assertEquals(240, decoded.height)
+        assertEquals(800, decoded.width)
+        assertEquals(400, decoded.height)
     }
 
     @Test
@@ -434,6 +436,91 @@ class CoverArtRepositoryTest {
         assertNotNull(results[1])
         assertTrue(File(requireNotNull(results[0])).exists())
         assertTrue(File(requireNotNull(results[1])).exists())
+    }
+
+    @Test
+    fun lowResNotificationIconYieldsToHighResHttpsArt() = runTest {
+        val highRes = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLUE)
+        }
+        val tinyIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.RED)
+        }
+        val remoteFetcher = RecordingRemoteArtFetcher { highRes }
+        val repository = CoverArtRepository(
+            context = context,
+            statsDao = statsDao,
+            remoteFetcher = remoteFetcher,
+        )
+        val trackKey = TrackNormalizer.trackKey("Lagtrain", "inabakumori")
+
+        val savedPath = repository.cacheArtIfNeeded(
+            CoverArtRequest(
+                trackKey = trackKey,
+                albumKey = null,
+                inlineBitmap = null,
+                notificationLargeIcon = tinyIcon,
+                artUri = "https://example.com/lagtrain-hd.jpg",
+                title = "Lagtrain",
+                artist = "inabakumori",
+            ),
+        )
+
+        assertNotNull(savedPath)
+        assertEquals(listOf("https://example.com/lagtrain-hd.jpg"), remoteFetcher.calls)
+        val decoded = BitmapFactory.decodeFile(savedPath)
+        assertNotNull(decoded)
+        assertEquals(800, decoded.width)
+        assertEquals(800, decoded.height)
+    }
+
+    @Test
+    fun cachedLowResCoverAutomaticallyUpgradesWhenSharperSourceArrives() = runTest {
+        val repository = CoverArtRepository(
+            context = context,
+            statsDao = statsDao,
+            remoteFetcher = RecordingRemoteArtFetcher { null },
+        )
+        val trackKey = TrackNormalizer.trackKey("15.000 Langkah", "starrducc")
+        val tinyIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.GRAY)
+        }
+
+        val initialPath = repository.cacheArtIfNeeded(
+            CoverArtRequest(
+                trackKey = trackKey,
+                albumKey = null,
+                inlineBitmap = null,
+                notificationLargeIcon = tinyIcon,
+                artUri = null,
+                title = "15.000 Langkah",
+                artist = "starrducc",
+            ),
+        )
+        assertNotNull(initialPath)
+        val initialDecoded = BitmapFactory.decodeFile(initialPath)
+        assertEquals(48, initialDecoded.width)
+
+        val sharpArt = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.CYAN)
+        }
+        val upgradedPath = repository.cacheArtIfNeeded(
+            CoverArtRequest(
+                trackKey = trackKey,
+                albumKey = null,
+                inlineBitmap = sharpArt,
+                notificationLargeIcon = null,
+                artUri = null,
+                title = "15.000 Langkah",
+                artist = "starrducc",
+            ),
+        )
+
+        assertEquals(initialPath, upgradedPath)
+        val upgradedDecoded = BitmapFactory.decodeFile(upgradedPath)
+        assertNotNull(upgradedDecoded)
+        assertEquals(1024, upgradedDecoded.width)
+        assertEquals(1024, upgradedDecoded.height)
     }
 
     private class RecordingRemoteArtFetcher(

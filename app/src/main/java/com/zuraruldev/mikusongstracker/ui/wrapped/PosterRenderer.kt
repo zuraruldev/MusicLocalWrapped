@@ -5,12 +5,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -52,7 +50,6 @@ object PosterRenderer {
 
     private val bgColor = MikuColors.Background.toArgb()
     private val cardColor = MikuColors.Card.toArgb()
-    private val cardElevatedColor = MikuColors.CardElevated.toArgb()
     private val chipSurfaceColor = MikuColors.ChipSurface.toArgb()
     private val secondaryContainerColor = MikuColors.SecondaryContainer.toArgb()
     private val primaryColor = MikuColors.Primary.toArgb()
@@ -214,23 +211,6 @@ object PosterRenderer {
             color = bgColor
         }
         canvas.drawRect(0f, 0f, POSTER_WIDTH.toFloat(), POSTER_HEIGHT.toFloat(), bgPaint)
-
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f,
-                0f,
-                POSTER_WIDTH.toFloat(),
-                760f,
-                intArrayOf(
-                    withAlpha(primaryContainerColor, 90),
-                    withAlpha(brandTealColor, 26),
-                    withAlpha(bgColor, 0),
-                ),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, POSTER_WIDTH.toFloat(), 760f, glowPaint)
     }
 
     private fun drawHeroHeader(canvas: Canvas, year: Int, mikuBanner: Bitmap?) {
@@ -241,15 +221,7 @@ object PosterRenderer {
         }
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                heroRect.left,
-                heroRect.top,
-                heroRect.right,
-                heroRect.bottom,
-                intArrayOf(cardElevatedColor, cardColor),
-                null,
-                Shader.TileMode.CLAMP,
-            )
+            color = cardColor
         }
         canvas.drawRoundRect(heroRect, heroRadius, heroRadius, fillPaint)
 
@@ -257,7 +229,16 @@ object PosterRenderer {
         canvas.clipPath(clipPath)
 
         if (mikuBanner != null && !mikuBanner.isRecycled && mikuBanner.width > 0 && mikuBanner.height > 0) {
-            val panelRect = RectF(heroRect.left + 530f, heroRect.top, heroRect.right, heroRect.bottom)
+            // Side-by-side inset rounded panel keeps Miku artwork crisp with zero dark fade scrim.
+            val panelRect = RectF(
+                heroRect.left + 528f,
+                heroRect.top + 20f,
+                heroRect.right - 20f,
+                heroRect.bottom - 20f,
+            )
+            val panelClip = Path().apply {
+                addRoundRect(panelRect, 26f, 26f, Path.Direction.CW)
+            }
             val panelAspect = panelRect.width() / panelRect.height()
             val bannerAspect = mikuBanner.width.toFloat() / mikuBanner.height.toFloat()
             val srcRect = if (bannerAspect > panelAspect) {
@@ -270,40 +251,11 @@ object PosterRenderer {
                 val srcHeight = (srcWidth / panelAspect).roundToInt().coerceIn(1, mikuBanner.height)
                 Rect(0, 0, srcWidth, srcHeight)
             }
+            canvas.save()
+            canvas.clipPath(panelClip)
             val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(mikuBanner, srcRect, panelRect, bitmapPaint)
-
-            // Blend bright artwork edge into dark-teal hero surface without obscuring Miku's face.
-            val horizontalScrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    panelRect.left,
-                    0f,
-                    panelRect.right,
-                    0f,
-                    intArrayOf(
-                        cardColor,
-                        withAlpha(cardColor, 180),
-                        withAlpha(cardColor, 20),
-                        withAlpha(cardColor, 0),
-                    ),
-                    floatArrayOf(0f, 0.28f, 0.65f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(panelRect, horizontalScrim)
-
-            val bottomScrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f,
-                    panelRect.bottom - 110f,
-                    0f,
-                    panelRect.bottom,
-                    intArrayOf(withAlpha(cardColor, 0), withAlpha(cardColor, 170)),
-                    null,
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(panelRect, bottomScrim)
+            canvas.restore()
         } else {
             val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = withAlpha(brandTealColor, 42)
@@ -314,18 +266,18 @@ object PosterRenderer {
         }
 
         val leftX = heroRect.left + 44f
-        val pillRect = RectF(leftX, heroRect.top + 46f, leftX + 292f, heroRect.top + 96f)
+        val pillRect = RectF(leftX, heroRect.top + 46f, leftX + 264f, heroRect.top + 96f)
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primaryContainerColor }
         canvas.drawRoundRect(pillRect, 25f, 25f, pillPaint)
 
-        val pillTextPaint = createTextPaint(22f, onPrimaryContainerColor, bold = true)
-        canvas.drawText("MIKUSONGSTRACKER", pillRect.left + 24f, pillRect.top + 33f, pillTextPaint)
+        val pillTextPaint = createTextPaint(23f, onPrimaryContainerColor, bold = true)
+        canvas.drawText("MikuSongsTracker", pillRect.left + 24f, pillRect.top + 33f, pillTextPaint)
 
         val yearPaint = createTextPaint(108f, primaryColor, bold = true)
         canvas.drawText(year.toString(), leftX, heroRect.top + 226f, yearPaint)
 
         val wrappedPaint = createTextPaint(52f, onSurfaceColor, bold = true)
-        canvas.drawText("WRAPPED", leftX, heroRect.top + 296f, wrappedPaint)
+        canvas.drawText("Wrapped", leftX, heroRect.top + 296f, wrappedPaint)
 
         val subtitlePaint = createTextPaint(28f, onSurfaceVariantColor, bold = false)
         canvas.drawText("Your Year in Music", leftX, heroRect.top + 356f, subtitlePaint)
@@ -357,7 +309,7 @@ object PosterRenderer {
         val subPaint = createTextPaint(22f, onSurfaceVariantColor, bold = false)
         val maxTextWidth = cardWidth - 64f
 
-        canvas.drawText("LISTENING TIME", hoursRect.left + 32f, hoursRect.top + 52f, labelPaint)
+        canvas.drawText("Listening Time", hoursRect.left + 32f, hoursRect.top + 52f, labelPaint)
         val hoursText = ellipsizeText(formatListeningHours(data.totalDurationMs), valuePaint, maxTextWidth)
         canvas.drawText(hoursText, hoursRect.left + 32f, hoursRect.top + 114f, valuePaint)
         canvas.drawText(
@@ -367,7 +319,7 @@ object PosterRenderer {
             subPaint,
         )
 
-        canvas.drawText("SONGS PLAYED", songsRect.left + 32f, songsRect.top + 52f, labelPaint)
+        canvas.drawText("Songs Played", songsRect.left + 32f, songsRect.top + 52f, labelPaint)
         val songsText = ellipsizeText(data.totalSongs.toString(), valuePaint, maxTextWidth)
         canvas.drawText(songsText, songsRect.left + 32f, songsRect.top + 114f, valuePaint)
         val uniqueLabel = "${data.uniqueSongs} unique • ${data.uniqueArtists} artists"
@@ -387,8 +339,8 @@ object PosterRenderer {
         val rightLabelPaint = createTextPaint(20f, outlineColor, bold = true).apply {
             textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText("TOP 5 SONGS", cardRect.left + 36f, cardRect.top + 54f, headerPaint)
-        canvas.drawText("MOST PLAYED", cardRect.right - 36f, cardRect.top + 54f, rightLabelPaint)
+        canvas.drawText("Top 5 Songs", cardRect.left + 36f, cardRect.top + 54f, headerPaint)
+        canvas.drawText("Most Played", cardRect.right - 36f, cardRect.top + 54f, rightLabelPaint)
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = withAlpha(secondaryContainerColor, 140)
@@ -499,7 +451,7 @@ object PosterRenderer {
         val subPaint = createTextPaint(22f, onSurfaceVariantColor, bold = false)
 
         // #1 Artist card
-        canvas.drawText("#1 ARTIST", artistRect.left + 32f, artistRect.top + 52f, labelPaint)
+        canvas.drawText("#1 Artist", artistRect.left + 32f, artistRect.top + 52f, labelPaint)
         val topArtist = data.topArtist
         val artistName = topArtist?.artist?.ifBlank { "Unknown Artist" } ?: "No artist data"
         val artistSub = if (topArtist != null) {
@@ -522,7 +474,7 @@ object PosterRenderer {
 
         // #1 Album card
         val albumLabelPaint = createTextPaint(22f, brandTealColor, bold = true)
-        canvas.drawText("#1 ALBUM", albumRect.left + 32f, albumRect.top + 52f, albumLabelPaint)
+        canvas.drawText("#1 Album", albumRect.left + 32f, albumRect.top + 52f, albumLabelPaint)
         val topAlbum = data.topAlbum
         if (topAlbum != null) {
             val albumName = topAlbum.album.ifBlank { "Untitled Album" }
@@ -563,7 +515,7 @@ object PosterRenderer {
         drawCardSurface(canvas, cardRect, 28f)
 
         val headerPaint = createTextPaint(24f, primaryColor, bold = true)
-        canvas.drawText("WHERE YOU LISTENED", cardRect.left + 36f, cardRect.top + 52f, headerPaint)
+        canvas.drawText("Where You Listened", cardRect.left + 36f, cardRect.top + 52f, headerPaint)
 
         val totalPlays = apps.sumOf { it.playCount }
         if (apps.isEmpty() || totalPlays <= 0) {

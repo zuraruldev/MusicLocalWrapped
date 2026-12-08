@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -27,8 +28,10 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import kotlin.math.roundToInt
 
-private const val MAX_ART_EDGE_PX = 480
-private const val WEBP_QUALITY = 80
+private const val MAX_ART_EDGE_PX = 1024
+private const val WEBP_QUALITY = 90
+private const val MIN_HIGH_RES_EDGE_PX = 256
+private const val UPGRADE_THRESHOLD_EDGE_PX = 512
 private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024 // 4 MB
 private const val REMOTE_TIMEOUT_MS = 5_000
 private const val STREAM_BUFFER_SIZE = 8 * 1024
@@ -109,13 +112,17 @@ data class CoverArtRequest(
 )
 
 /**
- * 4-tier offline-safe cover art caching pipeline storing <=480px WebP thumbnails in `filesDir/art/`.
+ * 4-tier offline-safe cover art caching pipeline storing up to 1024px WebP artwork in `filesDir/art/`.
  *
- * Tiers:
- * 1. Inline media metadata bitmap or notification large icon
- * 2. `content://` URI via `ContentResolver` or `MediaStore.Audio.Media` album-id lookup (when permitted)
+ * Resolution prefers high-resolution sources (>= 256px short edge) before tiny icons:
+ * 1. High-resolution inline metadata bitmap (`ALBUM_ART` / `ART`)
+ * 2. `content://` URI or local `MediaStore` audio file (`MediaMetadataRetriever.getEmbeddedPicture()`,
+ *    then `loadThumbnail(1024x1024)`, then legacy album art URI)
  * 3. `https://` URI via [RemoteArtFetcher]
- * 4. `null` (caller renders bundled Miku art fallback)
+ * 4. Low-resolution fallback (`inlineBitmap < 256px` / `notificationLargeIcon` / small URI thumbnail)
+ * 5. `null` (caller renders bundled high-res Miku art fallback)
+ *
+ * Cached files smaller than 512px are automatically upgraded when a higher-resolution source arrives.
  */
 class CoverArtRepository(
     private val context: Context,
@@ -128,44 +135,64 @@ class CoverArtRepository(
     fun artDirectory(): File = File(context.filesDir, "art")
 
     /**
-     * Resolves, downscales, and caches cover art for [request] if not already cached on disk.
+     * Resolves, downscales, and caches cover art for [request], upgrading an existing cached file
+     * if it is below [UPGRADE_THRESHOLD_EDGE_PX] and a sharper source is available.
      * Returns the saved file path, or `null` when unavailable or offline.
      */
     suspend fun cacheArtIfNeeded(request: CoverArtRequest): String? = withContext(Dispatchers.IO) {
         if (request.trackKey.isBlank()) return@withContext null
 
-        val existingCache = statsDao.getArtCache(request.trackKey)
-        if (existingCache != null) {
-            val cachedFile = File(existingCache.filePath)
-            if (cachedFile.exists() && cachedFile.length() > 0L) {
-                linkAlbumKeyIfNeeded(request.albumKey, existingCache.filePath)
-                return@withContext existingCache.filePath
-            }
-        }
-
         val targetFile = targetFileFor(request.trackKey)
-        if (targetFile.exists() && targetFile.length() > 0L) {
-            val existingPath = targetFile.absolutePath
-            statsDao.upsertArtCache(
-                ArtCacheEntity(
-                    cacheKey = request.trackKey,
-                    filePath = existingPath,
-                    updatedAtEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            linkAlbumKeyIfNeeded(request.albumKey, existingPath)
+        val existingCache = statsDao.getArtCache(request.trackKey)
+        val existingFile = existingCache?.let { File(it.filePath) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+            ?: targetFile.takeIf { it.exists() && it.length() > 0L }
+
+        val existingMinEdge = existingFile?.let { readImageMinEdgePx(it) } ?: 0
+        if (existingFile != null && existingMinEdge >= UPGRADE_THRESHOLD_EDGE_PX) {
+            val existingPath = existingFile.absolutePath
+            if (existingCache == null || existingCache.filePath != existingPath) {
+                statsDao.upsertArtCache(
+                    ArtCacheEntity(
+                        cacheKey = request.trackKey,
+                        filePath = existingPath,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            linkOrUpgradeAlbumKey(request.albumKey, existingPath, existingMinEdge)
             return@withContext existingPath
         }
 
-        val resolved = resolveBitmap(request) ?: return@withContext null
+        val resolved = resolveBitmap(request)
+        if (resolved == null) {
+            if (existingFile != null) {
+                val existingPath = existingFile.absolutePath
+                linkOrUpgradeAlbumKey(request.albumKey, existingPath, existingMinEdge)
+                return@withContext existingPath
+            }
+            return@withContext null
+        }
+
+        val newMinEdge = minOf(resolved.bitmap.width, resolved.bitmap.height)
+        if (existingFile != null && newMinEdge <= existingMinEdge) {
+            if (resolved.ownedByRepository && !resolved.bitmap.isRecycled) {
+                resolved.bitmap.recycle()
+            }
+            val existingPath = existingFile.absolutePath
+            linkOrUpgradeAlbumKey(request.albumKey, existingPath, existingMinEdge)
+            return@withContext existingPath
+        }
+
         val savedPath = try {
             writeDownscaledWebpAtomically(resolved.bitmap, targetFile)
         } finally {
             if (resolved.ownedByRepository && !resolved.bitmap.isRecycled) {
                 resolved.bitmap.recycle()
             }
-        } ?: return@withContext null
+        } ?: return@withContext existingFile?.absolutePath
 
+        val savedMinEdge = readImageMinEdgePx(File(savedPath)).takeIf { it > 0 } ?: newMinEdge
         val now = System.currentTimeMillis()
         statsDao.upsertArtCache(
             ArtCacheEntity(
@@ -174,25 +201,24 @@ class CoverArtRepository(
                 updatedAtEpochMs = now,
             ),
         )
-        val normalizedAlbumKey = request.albumKey?.takeIf { it.isNotBlank() }
-        if (normalizedAlbumKey != null) {
-            statsDao.upsertArtCache(
-                ArtCacheEntity(
-                    cacheKey = normalizedAlbumKey,
-                    filePath = savedPath,
-                    updatedAtEpochMs = now,
-                ),
-            )
-        }
+        linkOrUpgradeAlbumKey(request.albumKey, savedPath, savedMinEdge)
         savedPath
     }
 
-    private suspend fun linkAlbumKeyIfNeeded(albumKey: String?, filePath: String) {
+    private suspend fun linkOrUpgradeAlbumKey(albumKey: String?, filePath: String, candidateMinEdge: Int) {
         val normalizedAlbumKey = albumKey?.takeIf { it.isNotBlank() } ?: return
         val existingAlbum = statsDao.getArtCache(normalizedAlbumKey)
-        val hasValidFile = existingAlbum != null &&
-            File(existingAlbum.filePath).let { it.exists() && it.length() > 0L }
-        if (!hasValidFile) {
+        val existingAlbumFile = existingAlbum?.let { File(it.filePath) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+        val existingAlbumMinEdge = existingAlbumFile?.let { readImageMinEdgePx(it) } ?: 0
+
+        // Avoid polluting album artwork with tiny icons unless no album artwork exists at all,
+        // and always upgrade album artwork when a sharper image arrives.
+        val shouldUpsert = when {
+            existingAlbumFile == null -> candidateMinEdge >= MIN_HIGH_RES_EDGE_PX || candidateMinEdge > 0
+            else -> candidateMinEdge > existingAlbumMinEdge && candidateMinEdge >= MIN_HIGH_RES_EDGE_PX
+        }
+        if (shouldUpsert) {
             statsDao.upsertArtCache(
                 ArtCacheEntity(
                     cacheKey = normalizedAlbumKey,
@@ -204,24 +230,53 @@ class CoverArtRepository(
     }
 
     private suspend fun resolveBitmap(request: CoverArtRequest): ResolvedBitmap? {
-        // Tier 1: Inline metadata bitmap or notification large icon.
-        val tier1 = validBitmapOrNull(request.inlineBitmap) ?: validBitmapOrNull(request.notificationLargeIcon)
-        if (tier1 != null) {
-            return ResolvedBitmap(bitmap = tier1, ownedByRepository = false)
+        var bestFallback: ResolvedBitmap? = null
+        fun considerFallback(candidate: ResolvedBitmap?) {
+            if (candidate == null) return
+            val current = bestFallback
+            if (current == null) {
+                bestFallback = candidate
+                return
+            }
+            val candidateMin = minOf(candidate.bitmap.width, candidate.bitmap.height)
+            val currentMin = minOf(current.bitmap.width, current.bitmap.height)
+            if (candidateMin > currentMin) {
+                if (current.ownedByRepository && !current.bitmap.isRecycled) {
+                    current.bitmap.recycle()
+                }
+                bestFallback = candidate
+            } else if (candidate.ownedByRepository && !candidate.bitmap.isRecycled) {
+                candidate.bitmap.recycle()
+            }
         }
 
-        // Tier 2: content:// URI or MediaStore album art lookup (when storage permission is granted).
+        fun returnHighResOrFallback(candidate: ResolvedBitmap?): ResolvedBitmap? {
+            if (candidate == null) return null
+            if (minOf(candidate.bitmap.width, candidate.bitmap.height) >= MIN_HIGH_RES_EDGE_PX) {
+                bestFallback?.let { fb ->
+                    if (fb.ownedByRepository && !fb.bitmap.isRecycled) fb.bitmap.recycle()
+                }
+                return candidate
+            }
+            considerFallback(candidate)
+            return null
+        }
+
+        // Tier 1 (high-res only): Inline album/track metadata bitmap >= 256px.
+        validBitmapOrNull(request.inlineBitmap)?.let { inline ->
+            returnHighResOrFallback(ResolvedBitmap(inline, ownedByRepository = false))?.let { return it }
+        }
+
+        // Tier 2: content:// URI or local MediaStore embedded art (when storage permission is granted).
         val uriString = request.artUri?.trim().orEmpty()
         if (uriString.isNotEmpty() && uriSchemeEquals(uriString, "content")) {
-            val contentBitmap = decodeContentUriBitmap(Uri.parse(uriString))
-            if (contentBitmap != null) {
-                return ResolvedBitmap(bitmap = contentBitmap, ownedByRepository = true)
+            decodeContentUriBitmap(Uri.parse(uriString))?.let { contentBitmap ->
+                returnHighResOrFallback(ResolvedBitmap(contentBitmap, ownedByRepository = true))?.let { return it }
             }
         }
         if (hasAudioStoragePermission()) {
-            val mediaStoreBitmap = queryMediaStoreAlbumArt(request.title, request.artist)
-            if (mediaStoreBitmap != null) {
-                return ResolvedBitmap(bitmap = mediaStoreBitmap, ownedByRepository = true)
+            queryMediaStoreAlbumArt(request.title, request.artist)?.let { mediaStoreBitmap ->
+                returnHighResOrFallback(ResolvedBitmap(mediaStoreBitmap, ownedByRepository = true))?.let { return it }
             }
         }
 
@@ -238,13 +293,17 @@ class CoverArtRepository(
             } catch (_: OutOfMemoryError) {
                 null
             }
-            if (validBitmapOrNull(remoteBitmap) != null) {
-                return ResolvedBitmap(bitmap = requireNotNull(remoteBitmap), ownedByRepository = false)
+            validBitmapOrNull(remoteBitmap)?.let { fetched ->
+                returnHighResOrFallback(ResolvedBitmap(fetched, ownedByRepository = false))?.let { return it }
             }
         }
 
-        // Tier 4: Fallback to bundled Miku art handled by UI layer.
-        return null
+        // Tier 4 (low-res fallback): Notification large icon or any < 256px bitmap collected above.
+        validBitmapOrNull(request.notificationLargeIcon)?.let { notifIcon ->
+            considerFallback(ResolvedBitmap(notifIcon, ownedByRepository = false))
+        }
+
+        return bestFallback
     }
 
     private fun validBitmapOrNull(bitmap: Bitmap?): Bitmap? =
@@ -275,20 +334,28 @@ class CoverArtRepository(
     }
 
     private fun queryMediaStoreAlbumArt(title: String, artist: String): Bitmap? {
-        if (title.isBlank()) return null
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return null
+        val cleanArtist = artist.trim()
 
+        // Try exact title + artist first, then fall back to title-only if player artist formatting differs.
+        if (cleanArtist.isNotEmpty()) {
+            queryMediaStoreBySelection(
+                selection = "${MediaStore.Audio.Media.TITLE} = ? COLLATE NOCASE AND ${MediaStore.Audio.Media.ARTIST} = ? COLLATE NOCASE",
+                selectionArgs = arrayOf(cleanTitle, cleanArtist),
+            )?.let { return it }
+        }
+        return queryMediaStoreBySelection(
+            selection = "${MediaStore.Audio.Media.TITLE} = ? COLLATE NOCASE",
+            selectionArgs = arrayOf(cleanTitle),
+        )
+    }
+
+    private fun queryMediaStoreBySelection(selection: String, selectionArgs: Array<String>): Bitmap? {
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.ALBUM_ID,
         )
-        val hasArtist = artist.isNotBlank()
-        val selection = if (hasArtist) {
-            "${MediaStore.Audio.Media.TITLE} = ? COLLATE NOCASE AND ${MediaStore.Audio.Media.ARTIST} = ? COLLATE NOCASE"
-        } else {
-            "${MediaStore.Audio.Media.TITLE} = ? COLLATE NOCASE"
-        }
-        val selectionArgs = if (hasArtist) arrayOf(title.trim(), artist.trim()) else arrayOf(title.trim())
-
         return try {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -297,26 +364,60 @@ class CoverArtRepository(
                 selectionArgs,
                 null,
             )?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
                 val idIdx = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
                 val albumIdIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
-                val audioId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
-                val albumId = if (albumIdIdx >= 0) cursor.getLong(albumIdIdx) else -1L
+                var bestFallback: Bitmap? = null
 
-                if (albumId > 0L) {
-                    val albumArtUri = ContentUris.withAppendedId(ALBUM_ART_BASE_URI, albumId)
-                    decodeContentUriBitmap(albumArtUri)?.let { return@use it }
+                while (cursor.moveToNext()) {
+                    val audioId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                    val albumId = if (albumIdIdx >= 0) cursor.getLong(albumIdIdx) else -1L
+                    val audioUri = if (audioId > 0L) {
+                        ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, audioId)
+                    } else {
+                        null
+                    }
+
+                    // Prefer full embedded cover art straight from the audio file (MP3/FLAC).
+                    if (audioUri != null) {
+                        decodeEmbeddedPicture(audioUri)?.let { embedded ->
+                            if (minOf(embedded.width, embedded.height) >= MIN_HIGH_RES_EDGE_PX) {
+                                if (bestFallback != null && !bestFallback.isRecycled) bestFallback.recycle()
+                                return@use embedded
+                            }
+                            bestFallback = pickSharperBitmap(bestFallback, embedded)
+                        }
+                    }
+
+                    // Next try Android 10+ loadThumbnail at full MAX_ART_EDGE_PX.
+                    if (audioUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        runCatching {
+                            context.contentResolver.loadThumbnail(
+                                audioUri,
+                                Size(MAX_ART_EDGE_PX, MAX_ART_EDGE_PX),
+                                null,
+                            )
+                        }.getOrNull()?.let { thumb ->
+                            if (minOf(thumb.width, thumb.height) >= MIN_HIGH_RES_EDGE_PX) {
+                                if (bestFallback != null && !bestFallback.isRecycled) bestFallback.recycle()
+                                return@use thumb
+                            }
+                            bestFallback = pickSharperBitmap(bestFallback, thumb)
+                        }
+                    }
+
+                    // Final MediaStore fallback: legacy albumart URI.
+                    if (albumId > 0L) {
+                        val albumArtUri = ContentUris.withAppendedId(ALBUM_ART_BASE_URI, albumId)
+                        decodeContentUriBitmap(albumArtUri)?.let { legacy ->
+                            if (minOf(legacy.width, legacy.height) >= MIN_HIGH_RES_EDGE_PX) {
+                                if (bestFallback != null && !bestFallback.isRecycled) bestFallback.recycle()
+                                return@use legacy
+                            }
+                            bestFallback = pickSharperBitmap(bestFallback, legacy)
+                        }
+                    }
                 }
-                if (audioId > 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, audioId)
-                    context.contentResolver.loadThumbnail(
-                        audioUri,
-                        Size(MAX_ART_EDGE_PX, MAX_ART_EDGE_PX),
-                        null,
-                    )
-                } else {
-                    null
-                }
+                bestFallback
             }
         } catch (_: SecurityException) {
             null
@@ -326,6 +427,50 @@ class CoverArtRepository(
             null
         } catch (_: OutOfMemoryError) {
             null
+        }
+    }
+
+    private fun decodeEmbeddedPicture(audioUri: Uri): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, audioUri)
+            val bytes = retriever.embeddedPicture ?: return null
+            if (bytes.size > MAX_IMAGE_BYTES) return null
+            decodeSampledBitmapFromBytes(bytes, MAX_ART_EDGE_PX)
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun pickSharperBitmap(current: Bitmap?, candidate: Bitmap): Bitmap {
+        if (current == null || current.isRecycled) return candidate
+        val currentMin = minOf(current.width, current.height)
+        val candidateMin = minOf(candidate.width, candidate.height)
+        return if (candidateMin > currentMin) {
+            current.recycle()
+            candidate
+        } else {
+            candidate.recycle()
+            current
+        }
+    }
+
+    private fun readImageMinEdgePx(file: File): Int {
+        if (!file.exists() || file.length() == 0L) return 0
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) minOf(opts.outWidth, opts.outHeight) else 0
+        } catch (_: Throwable) {
+            0
         }
     }
 

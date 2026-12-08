@@ -10,13 +10,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,17 +32,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.SyncProblem
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -55,7 +57,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,16 +81,19 @@ import com.zuraruldev.mikusongstracker.data.db.PeriodSummary
 import com.zuraruldev.mikusongstracker.tracking.OemGuidance
 import com.zuraruldev.mikusongstracker.tracking.OemSetupHelper
 import com.zuraruldev.mikusongstracker.tracking.TrackingHealth
+import com.zuraruldev.mikusongstracker.ui.components.CardGroupPosition
 import com.zuraruldev.mikusongstracker.ui.components.MikuBannerCard
 import com.zuraruldev.mikusongstracker.ui.components.MikuCard
+import com.zuraruldev.mikusongstracker.ui.components.MikuChevronBadge
 import com.zuraruldev.mikusongstracker.ui.components.MikuSectionHeader
 import com.zuraruldev.mikusongstracker.ui.components.PeriodSegmentedPill
 import com.zuraruldev.mikusongstracker.ui.components.ScallopedBadge
 import com.zuraruldev.mikusongstracker.ui.components.TimePeriod
+import com.zuraruldev.mikusongstracker.ui.theme.MikuBannerTaglines
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
-import com.zuraruldev.mikusongstracker.ui.theme.timeGreetingForHour
-import java.time.LocalTime
+import com.zuraruldev.mikusongstracker.ui.theme.mikuBannerTagline
 import java.util.Locale
+import kotlin.random.Random
 
 private const val MS_PER_MINUTE = 60_000L
 private const val MS_PER_HOUR = 3_600_000L
@@ -151,13 +155,12 @@ fun HomeScreen(
     var hasAudioStoragePermission by remember(context) {
         mutableStateOf(hasAudioArtPermission(context))
     }
-    var currentHour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    val bannerTagline = remember { mikuBannerTagline(Random.nextInt(MikuBannerTaglines.size)) }
 
     val refreshPermissionsAndClock = {
         viewModel.refreshPermissionStatus(context)
         hasNotificationPostPermission = hasPostNotificationsPermission(context)
         hasAudioStoragePermission = hasAudioArtPermission(context)
-        currentHour = LocalTime.now().hour
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -191,12 +194,13 @@ fun HomeScreen(
 
     HomeScreenContent(
         uiState = uiState,
-        currentHour = currentHour,
+        bannerTagline = bannerTagline,
         hasPostNotificationsPermission = hasNotificationPostPermission,
         hasAudioStoragePermission = hasAudioStoragePermission,
         onSelectPeriod = viewModel::selectPeriod,
         onSelectYear = viewModel::selectYear,
-        onTrackingPillClick = {
+        onRetry = viewModel::retry,
+        onTrackingAlertClick = {
             when (uiState.trackingHealth) {
                 TrackingHealth.PERMISSION_MISSING -> {
                     launchSettingsIntent(context, OemSetupHelper.notificationAccessIntent())
@@ -253,12 +257,13 @@ fun HomeScreen(
 @Composable
 internal fun HomeScreenContent(
     uiState: HomeUiState,
-    currentHour: Int,
+    bannerTagline: String,
     hasPostNotificationsPermission: Boolean,
     hasAudioStoragePermission: Boolean,
     onSelectPeriod: (TimePeriod) -> Unit,
     onSelectYear: (Int) -> Unit,
-    onTrackingPillClick: () -> Unit,
+    onRetry: () -> Unit,
+    onTrackingAlertClick: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
     onShowOemModal: () -> Unit,
@@ -280,7 +285,7 @@ internal fun HomeScreenContent(
             currentYear = uiState.currentYear,
             availableYears = uiState.availableYears,
             trackingHealth = uiState.trackingHealth,
-            onTrackingPillClick = onTrackingPillClick,
+            onTrackingAlertClick = onTrackingAlertClick,
             onSelectYear = onSelectYear,
         )
 
@@ -307,7 +312,8 @@ internal fun HomeScreenContent(
             item(key = "banner_card") {
                 MikuBannerCard(
                     greetingName = uiState.greetingName,
-                    subtitle = timeGreetingForHour(currentHour),
+                    subtitle = bannerTagline,
+                    particlesEnabled = uiState.bannerParticlesEnabled,
                 )
             }
 
@@ -315,6 +321,7 @@ internal fun HomeScreenContent(
                 HeroSummaryCard(
                     uiState = uiState,
                     onSelectPeriod = onSelectPeriod,
+                    onRetry = onRetry,
                 )
             }
 
@@ -326,45 +333,12 @@ internal fun HomeScreenContent(
                 )
             }
 
-            item(key = "menu_top_songs") {
-                val subtitle = formatTopSongMenuSubtitle(
+            item(key = "explore_menu_group") {
+                val topSongsSubtitle = formatTopSongMenuSubtitle(
                     summary = uiState.summary,
                     period = uiState.selectedPeriod,
                     selectedYear = uiState.selectedYear,
                 )
-                HubMenuRowCard(
-                    icon = Icons.Rounded.MusicNote,
-                    badgeContainerColor = MikuColors.Primary,
-                    badgeContentColor = MikuColors.OnPrimary,
-                    title = "Top Songs",
-                    subtitle = subtitle,
-                    onClick = onOpenTopSongs,
-                )
-            }
-
-            item(key = "menu_top_artists_albums") {
-                HubMenuRowCard(
-                    icon = Icons.Rounded.Album,
-                    badgeContainerColor = MikuColors.SecondaryContainer,
-                    badgeContentColor = MikuColors.OnPrimaryContainer,
-                    title = "Top Artists & Albums",
-                    subtitle = uiState.topArtistsPreview,
-                    onClick = onOpenTopArtistsAlbums,
-                )
-            }
-
-            item(key = "menu_by_app") {
-                HubMenuRowCard(
-                    icon = Icons.Rounded.Apps,
-                    badgeContainerColor = MikuColors.PrimaryContainer,
-                    badgeContentColor = MikuColors.OnPrimaryContainer,
-                    title = "By Music App",
-                    subtitle = uiState.appBreakdownPreview,
-                    onClick = onOpenByApp,
-                )
-            }
-
-            item(key = "menu_wrapped") {
                 val wrappedSubtitle = when {
                     uiState.isWrappedUnlocked -> "Your ${uiState.selectedYear} recap is ready to play"
                     uiState.daysUntilWrapped > 0 -> {
@@ -373,15 +347,46 @@ internal fun HomeScreenContent(
                     }
                     else -> "Unlocks Dec 15"
                 }
-                HubMenuRowCard(
-                    icon = Icons.Rounded.AutoAwesome,
-                    badgeContainerColor = MikuColors.BrandTeal,
-                    badgeContentColor = MikuColors.OnPrimary,
-                    title = "${uiState.selectedYear} Wrapped",
-                    subtitle = wrappedSubtitle,
-                    borderColor = MikuColors.BrandTeal,
-                    onClick = onOpenWrapped,
-                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HubMenuRowCard(
+                        icon = Icons.Rounded.MusicNote,
+                        badgeContainerColor = MikuColors.Primary,
+                        badgeContentColor = MikuColors.OnPrimary,
+                        title = "Top Songs",
+                        subtitle = topSongsSubtitle,
+                        groupPosition = CardGroupPosition.TOP,
+                        onClick = onOpenTopSongs,
+                    )
+                    HubMenuRowCard(
+                        icon = Icons.Rounded.Album,
+                        badgeContainerColor = MikuColors.SecondaryContainer,
+                        badgeContentColor = MikuColors.OnPrimaryContainer,
+                        title = "Top Artists & Albums",
+                        subtitle = uiState.topArtistsPreview,
+                        groupPosition = CardGroupPosition.MIDDLE,
+                        onClick = onOpenTopArtistsAlbums,
+                    )
+                    HubMenuRowCard(
+                        icon = Icons.Rounded.Apps,
+                        badgeContainerColor = MikuColors.PrimaryContainer,
+                        badgeContentColor = MikuColors.OnPrimaryContainer,
+                        title = "By Music App",
+                        subtitle = uiState.appBreakdownPreview,
+                        groupPosition = CardGroupPosition.MIDDLE,
+                        onClick = onOpenByApp,
+                    )
+                    HubMenuRowCard(
+                        icon = Icons.Rounded.AutoStories,
+                        badgeContainerColor = MikuColors.BrandTeal,
+                        badgeContentColor = MikuColors.OnPrimary,
+                        title = "${uiState.selectedYear} Wrapped",
+                        subtitle = wrappedSubtitle,
+                        borderColor = MikuColors.BrandTeal,
+                        groupPosition = CardGroupPosition.BOTTOM,
+                        onClick = onOpenWrapped,
+                    )
+                }
             }
         }
     }
@@ -393,7 +398,7 @@ private fun HomeTopBar(
     currentYear: Int,
     availableYears: List<Int>,
     trackingHealth: TrackingHealth,
-    onTrackingPillClick: () -> Unit,
+    onTrackingAlertClick: () -> Unit,
     onSelectYear: (Int) -> Unit,
 ) {
     var yearMenuExpanded by remember { mutableStateOf(false) }
@@ -421,20 +426,25 @@ private fun HomeTopBar(
             modifier = Modifier.weight(1f),
         )
 
-        TrackingHealthPill(
-            health = trackingHealth,
-            onClick = onTrackingPillClick,
-        )
+        if (trackingHealth == TrackingHealth.PERMISSION_MISSING ||
+            trackingHealth == TrackingHealth.DISCONNECTED
+        ) {
+            TrackingAlertIconButton(
+                health = trackingHealth,
+                onClick = onTrackingAlertClick,
+            )
+        }
 
         Box {
             Surface(
                 onClick = { yearMenuExpanded = true },
-                shape = RoundedCornerShape(999.dp),
-                color = MikuColors.ChipSurface,
+                shape = RoundedCornerShape(22.dp),
+                color = MikuColors.Card,
                 border = BorderStroke(1.dp, MikuColors.SecondaryContainer),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -503,72 +513,36 @@ private fun HomeTopBar(
 }
 
 @Composable
-private fun TrackingHealthPill(
+private fun TrackingAlertIconButton(
     health: TrackingHealth,
     onClick: () -> Unit,
 ) {
-    val (dotColor, containerColor, textColor, label) = when (health) {
-        TrackingHealth.TRACKING -> PillStyle(
-            dotColor = MikuColors.AccentMint,
-            containerColor = MikuColors.PrimaryContainer.copy(alpha = 0.7f),
-            textColor = MikuColors.OnPrimaryContainer,
-            label = "Tracking",
-        )
-        TrackingHealth.PAUSED -> PillStyle(
-            dotColor = MikuColors.Outline,
-            containerColor = MikuColors.ChipSurface,
-            textColor = MikuColors.OnSurfaceVariant,
-            label = "Paused",
-        )
-        TrackingHealth.PERMISSION_MISSING -> PillStyle(
-            dotColor = MikuColors.Warning,
-            containerColor = MikuColors.Warning.copy(alpha = 0.16f),
-            textColor = MikuColors.Warning,
-            label = "Setup",
-        )
-        TrackingHealth.DISCONNECTED -> PillStyle(
-            dotColor = MikuColors.AccentCoral,
-            containerColor = MikuColors.AccentCoral.copy(alpha = 0.18f),
-            textColor = MikuColors.AccentCoral,
-            label = "Reconnect",
-        )
+    val isDisconnected = health == TrackingHealth.DISCONNECTED
+    val tint = if (isDisconnected) MikuColors.AccentCoral else MikuColors.Warning
+    val icon = if (isDisconnected) Icons.Rounded.SyncProblem else Icons.Rounded.WarningAmber
+    val description = if (isDisconnected) {
+        "Music tracking disconnected. Open reconnect steps."
+    } else {
+        "Notification access required. Open setup."
     }
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f)),
+        shape = CircleShape,
+        color = MikuColors.Card,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
+        modifier = Modifier.size(44.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false,
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
-
-private data class PillStyle(
-    val dotColor: Color,
-    val containerColor: Color,
-    val textColor: Color,
-    val label: String,
-)
 
 @Composable
 private fun GuidedSetupCard(
@@ -717,10 +691,10 @@ private fun PermissionStatusChip(
             1.dp,
             if (granted) MikuColors.AccentMint.copy(alpha = 0.5f) else MikuColors.SecondaryContainer,
         ),
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -748,6 +722,7 @@ private fun PermissionStatusChip(
 private fun HeroSummaryCard(
     uiState: HomeUiState,
     onSelectPeriod: (TimePeriod) -> Unit,
+    onRetry: () -> Unit,
 ) {
     val lockedToYear = uiState.selectedYear != uiState.currentYear
     val summary = uiState.summary
@@ -772,76 +747,126 @@ private fun HeroSummaryCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = formatListeningHours(summary.totalDurationMs),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MikuColors.OnSurface,
-                    )
-                    Text(
-                        text = "Listened ${periodLabel(uiState.selectedPeriod, uiState.selectedYear)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MikuColors.OnSurfaceVariant,
-                    )
+            when {
+                uiState.errorMessage != null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MikuColors.Error,
+                        )
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MikuColors.Primary,
+                                contentColor = MikuColors.OnPrimary,
+                            ),
+                        ) {
+                            Text("Retry")
+                        }
+                    }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MikuColors.PrimaryContainer,
-                ) {
-                    val songWord = if (summary.totalSongs == 1) "song" else "songs"
-                    Text(
-                        text = "${summary.totalSongs} $songWord",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MikuColors.OnPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MikuColors.CardElevated,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "#1 right now",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MikuColors.Primary,
-                    )
-                    if (summary.topSongTitle != null) {
-                        val artistText = summary.topSongArtist ?: "Unknown Artist"
-                        val playWord = if (summary.topSongPlays == 1) "play" else "plays"
-                        Text(
-                            text = "${summary.topSongTitle} — $artistText",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MikuColors.OnSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                !uiState.isLoaded -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = MikuColors.Primary,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "${summary.topSongPlays} $playWord",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MikuColors.OnSurfaceVariant,
-                        )
-                    } else {
-                        Text(
-                            text = "Play a song in your music app to start counting",
+                            text = "Loading listening stats...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MikuColors.OnSurfaceVariant,
                         )
+                    }
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = formatListeningHours(summary.totalDurationMs),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MikuColors.OnSurface,
+                            )
+                            Text(
+                                text = "Listened ${periodLabel(uiState.selectedPeriod, uiState.selectedYear)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MikuColors.OnSurfaceVariant,
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MikuColors.PrimaryContainer,
+                        ) {
+                            val songWord = if (summary.totalSongs == 1) "song" else "songs"
+                            Text(
+                                text = "${summary.totalSongs} $songWord",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MikuColors.OnPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MikuColors.ChipSurface,
+                        border = BorderStroke(1.dp, MikuColors.Outline.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "#1 right now",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MikuColors.Primary,
+                            )
+                            if (summary.topSongTitle != null) {
+                                val artistText = summary.topSongArtist ?: "Unknown Artist"
+                                val playWord = if (summary.topSongPlays == 1) "play" else "plays"
+                                Text(
+                                    text = "${summary.topSongTitle} • $artistText",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MikuColors.OnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${summary.topSongPlays} $playWord",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MikuColors.OnSurfaceVariant,
+                                )
+                            } else {
+                                Text(
+                                    text = "Play a song in your music app to start counting",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MikuColors.OnSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -860,7 +885,7 @@ private fun HeroSummaryCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "Now playing: ${nowPlaying.title} — ${nowPlaying.artist} (${nowPlaying.appName})",
+                        text = "Now playing: ${nowPlaying.title} • ${nowPlaying.artist} (${nowPlaying.appName})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MikuColors.AccentMint,
                         maxLines = 1,
@@ -879,18 +904,20 @@ private fun HubMenuRowCard(
     badgeContentColor: Color,
     title: String,
     subtitle: String,
+    groupPosition: CardGroupPosition = CardGroupPosition.SINGLE,
     onClick: () -> Unit,
     borderColor: Color? = null,
 ) {
     MikuCard(
         borderColor = borderColor,
+        groupPosition = groupPosition,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -926,11 +953,8 @@ private fun HubMenuRowCard(
                 )
             }
 
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
+            MikuChevronBadge(
                 tint = if (borderColor != null) MikuColors.BrandTeal else MikuColors.OnSurfaceVariant,
-                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -969,13 +993,16 @@ internal fun OemGuidanceDialog(
                     )
                 }
                 if (showNotificationAccessAction) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Notification Access settings",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MikuColors.Primary,
-                        modifier = Modifier.clickable(onClick = onOpenNotificationAccess),
-                    )
+                    TextButton(
+                        onClick = onOpenNotificationAccess,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = "Notification Access settings",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MikuColors.Primary,
+                        )
+                    }
                 }
             }
         },
