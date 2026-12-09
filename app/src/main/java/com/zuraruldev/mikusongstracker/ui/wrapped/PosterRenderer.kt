@@ -27,6 +27,7 @@ import com.zuraruldev.mikusongstracker.ui.home.formatListeningHours
 import com.zuraruldev.mikusongstracker.ui.stats.appSegmentColor
 import com.zuraruldev.mikusongstracker.ui.stats.formatSharePercent
 import com.zuraruldev.mikusongstracker.ui.theme.MikuColors
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -88,8 +89,13 @@ object PosterRenderer {
      * inside app-scoped `Pictures/MikuSongsTracker` exposed via [FileProvider] on API 26–28
      * so saving works without `WRITE_EXTERNAL_STORAGE`.
      */
-    suspend fun savePosterToGallery(context: Context, bitmap: Bitmap, year: Int): Uri =
-        withContext(Dispatchers.IO) {
+    suspend fun savePosterToGallery(
+        context: Context,
+        bitmap: Bitmap,
+        year: Int,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Uri =
+        withContext(ioDispatcher) {
             require(!bitmap.isRecycled) { "Cannot save recycled poster bitmap" }
             val fileName = "MikuSongsTracker_${year}_Wrapped_${System.currentTimeMillis()}.png"
 
@@ -141,8 +147,13 @@ object PosterRenderer {
      * Writes [bitmap] as a PNG inside `cacheDir/shared_posters/` and returns a [FileProvider] URI
      * matching `res/xml/file_paths.xml`.
      */
-    suspend fun createSharePosterUri(context: Context, bitmap: Bitmap, year: Int): Uri =
-        withContext(Dispatchers.IO) {
+    suspend fun createSharePosterUri(
+        context: Context,
+        bitmap: Bitmap,
+        year: Int,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Uri =
+        withContext(ioDispatcher) {
             require(!bitmap.isRecycled) { "Cannot share recycled poster bitmap" }
             val shareDir = File(context.cacheDir, SHARE_CACHE_SUBDIR).apply { mkdirs() }
             val targetFile = File(shareDir, "MikuSongsTracker_${year}_Wrapped.png")

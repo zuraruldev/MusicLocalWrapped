@@ -205,7 +205,8 @@ class WrappedViewModelTest {
         val savedEvent = withTimeout(5_000L) { viewModel.events.first() }
         assertTrue("Expected PosterSaved event but got $savedEvent", savedEvent is WrappedUiEvent.PosterSaved)
         assertEquals(2025, (savedEvent as WrappedUiEvent.PosterSaved).year)
-        assertFalse(viewModel.uiState.value.isExportingPoster)
+        val afterSave = awaitState(viewModel) { !it.isExportingPoster }
+        assertFalse(afterSave.isExportingPoster)
 
         viewModel.sharePoster(context)
         val shareEvent = withTimeout(5_000L) { viewModel.events.first() }
@@ -213,7 +214,8 @@ class WrappedViewModelTest {
         val ready = shareEvent as WrappedUiEvent.PosterShareReady
         assertEquals(2025, ready.year)
         assertEquals("${context.packageName}.fileprovider", ready.uri.authority)
-        assertFalse(viewModel.uiState.value.isExportingPoster)
+        val afterShare = awaitState(viewModel) { !it.isExportingPoster }
+        assertFalse(afterShare.isExportingPoster)
     }
 
     @Test

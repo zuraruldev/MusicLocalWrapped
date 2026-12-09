@@ -1,5 +1,6 @@
 .worktrees/
 .superpowers/
+anti-slop/
 local.properties
 *.keystore
 !app/signing/ci-debug.keystore

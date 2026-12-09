@@ -283,9 +283,19 @@ class WrappedViewModel(
                     PosterRenderer.renderPosterBitmap(data, bannerBitmap)
                 }
                 val uri = if (forShare) {
-                    PosterRenderer.createSharePosterUri(appContext, posterBitmap, data.year)
+                    PosterRenderer.createSharePosterUri(
+                        context = appContext,
+                        bitmap = posterBitmap,
+                        year = data.year,
+                        ioDispatcher = ioDispatcher,
+                    )
                 } else {
-                    PosterRenderer.savePosterToGallery(appContext, posterBitmap, data.year)
+                    PosterRenderer.savePosterToGallery(
+                        context = appContext,
+                        bitmap = posterBitmap,
+                        year = data.year,
+                        ioDispatcher = ioDispatcher,
+                    )
                 }
                 posterBitmap.recycle()
                 posterBitmap = null
