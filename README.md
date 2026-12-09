@@ -30,6 +30,15 @@ Streaming services give you a year-end Wrapped, while folders of downloaded MP3s
 
 No accounts. No cloud sync. No analytics SDKs. Everything lives in a local SQLite database on your phone.
 
+## Preview
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" width="200" alt="Home screen showing Miku banner, monthly stats, and Explore Stats menu" />
+  <img src="docs/screenshots/top-songs.jpg" width="200" alt="Top Songs ranked list with local cover art and app filter chips" />
+  <img src="docs/screenshots/wrapped.jpg" width="200" alt="Wrapped tab showing current year banner and archive" />
+  <img src="docs/screenshots/wrapped-poster.jpg" width="200" alt="Exported 1080x1920 Wrapped poster PNG" />
+</p>
+
 ## What it does
 
 - **Tracks local players and streaming apps together:** Reads standard Android media sessions from offline players (OPPO Music Player, Musicolet, Poweramp, Oto Music, VLC, Retro Music) alongside Spotify, YouTube Music, SoundCloud, and others. Pick exactly which apps count in Settings.
@@ -97,27 +106,11 @@ Requires JDK 17 and Android SDK 35.
 # Run all unit tests
 ./gradlew :app:testDebugUnitTest
 
-# Build a local debug APK
+# Build a debug APK
 ./gradlew :app:assembleDebug
 
-# Build a minified release APK (unsigned unless keystore.properties or RELEASE_* env vars are set)
+# Build a minified release APK (unsigned unless local signing credentials are configured)
 ./gradlew :app:assembleRelease
-```
-
-To sign releases locally, create a gitignored `keystore.properties` in the project root:
-
-```properties
-storeFile=/absolute/path/to/release.jks
-storePassword=your-store-password
-keyAlias=miku-release
-keyPassword=your-key-password
-```
-
-To publish a signed GitHub Release via GitHub Actions, set `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` in repository secrets and push a version tag:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
 ```
 
 ## Credits and license

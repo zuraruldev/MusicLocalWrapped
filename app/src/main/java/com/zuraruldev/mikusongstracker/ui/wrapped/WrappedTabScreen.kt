@@ -513,7 +513,7 @@ private fun CurrentYearUnlockedCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Play $year Wrapped",
+                        text = "Play Wrapped",
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

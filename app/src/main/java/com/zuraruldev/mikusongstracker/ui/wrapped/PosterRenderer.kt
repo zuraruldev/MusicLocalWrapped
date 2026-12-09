@@ -466,7 +466,8 @@ object PosterRenderer {
         val topArtist = data.topArtist
         val artistName = topArtist?.artist?.ifBlank { "Unknown Artist" } ?: "No artist data"
         val artistSub = if (topArtist != null) {
-            "${topArtist.playCount} plays • ${formatListeningHours(topArtist.totalDurationMs)}"
+            val playWord = if (topArtist.playCount == 1) "play" else "plays"
+            "${topArtist.playCount} $playWord • ${formatListeningHours(topArtist.totalDurationMs)}"
         } else {
             "Play music to unlock"
         }
@@ -490,7 +491,8 @@ object PosterRenderer {
         if (topAlbum != null) {
             val albumName = topAlbum.album.ifBlank { "Untitled Album" }
             val albumArtist = topAlbum.artist.ifBlank { "Unknown Artist" }
-            val albumSub = "$albumArtist • ${topAlbum.playCount} plays"
+            val playWord = if (topAlbum.playCount == 1) "play" else "plays"
+            val albumSub = "$albumArtist • ${topAlbum.playCount} $playWord"
             canvas.drawText(
                 ellipsizeText(albumName, titlePaint, maxTextWidth),
                 albumRect.left + 32f,
