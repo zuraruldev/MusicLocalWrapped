@@ -30,7 +30,7 @@ data class UserPrefs(
     val previewWrappedEarly: Boolean = false,
     val bannerParticlesEnabled: Boolean = true,
     val greetingName: String = "master",
-    val supportUrl: String = "https://github.com/zuraruldev/MusicLocalWrapped",
+    val supportUrl: String = "https://trakteer.id/zuraadev",
 )
 
 /**

@@ -14,7 +14,7 @@ MikuSongsTracker's dark Miku-teal Material 3 palette and select Hatsune Miku vis
     - `uwu_banner_sheet.webp`
     - `uwu_banner_home.webp`
     - `uwu_banner_theme.webp`
-    - `uwu_icon_miku.png`
+    - `uwu_banner_profile.jpg`
     - `uwu_bg_icon.xml` (theme-tint attribute removed for Compose `ColorFilter` tinting)
   - Adapted dark Miku-teal color palette (`#0E1513`, `#161D1C`, `#1A2120`, `#252B2A`, `#334B47`, `#82D5C8`, `#39C5BB`, `#003731`, `#005048`, `#9EF2E4`, `#DDE4E1`, `#BEC9C6`, `#899390`).
   - **No V2Ray, Xray, proxy, or VPN code or permissions** are included in MikuSongsTracker.

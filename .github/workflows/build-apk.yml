@@ -1,4 +1,4 @@
-name: Build APK
+name: Build & Release APK
 
 on:
   push:
@@ -25,23 +25,60 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests
+      - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Assemble APKs
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
-
-      - name: Rename APKs
+      - name: Check release signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/MikuSongsTracker-${SHORT_SHA}-debug.apk"
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/MikuSongsTracker-${SHORT_SHA}-release-unsigned.apk"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::Missing release signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD). Configure them in Settings > Secrets and variables > Actions before tagging a release."
+              exit 1
+            fi
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Build signed release APK
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon
+          mkdir -p dist
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            APK_NAME="MikuSongsTracker-${GITHUB_REF_NAME}.apk"
+          else
+            APK_NAME="MikuSongsTracker-${GITHUB_SHA::7}.apk"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+
+      - name: Build debug APK (when release secrets are not configured yet)
+        if: steps.signing.outputs.ready != 'true'
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/MikuSongsTracker-${GITHUB_SHA::7}-debug.apk"
+
+      - name: Upload CI build artifact
+        uses: actions/upload-artifact@v4
         with:
           name: MikuSongsTracker-apk
-          path: dist/*.apk
+          path: dist/*
           if-no-files-found: error
 
       - name: Upload test reports on failure
@@ -51,9 +88,15 @@ jobs:
           name: test-reports
           path: app/build/reports/tests/
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release (direct signed APK + SHA256)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.ready == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*-debug.apk
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           generate_release_notes: true
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

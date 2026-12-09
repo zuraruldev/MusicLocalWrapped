@@ -1012,7 +1012,7 @@ private fun ExtrasAndSupportCard(
                 SettingsActionRow(
                     icon = Icons.Rounded.Favorite,
                     title = "Support the Developer",
-                    subtitle = "Open project page & support options in your browser",
+                    subtitle = "Support MikuSongsTracker on Trakteer (QRIS, GoPay, OVO, DANA)",
                     trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     statusColor = MikuColors.AccentCoral,
                     onClick = onOpenSupportUrl,
